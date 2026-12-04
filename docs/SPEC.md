@@ -45,28 +45,45 @@ None of these are ever saved in the clean shot. Each has its own switch in the p
 
 ## Panel
 
+PMO looks like an extension of the game's photo mode panel: same width, same header bar, same section headers, rows, checkboxes and dropdowns. By default it is **docked on top of the game's panel** and opens upward (see Docking).
+
 Full panel, top to bottom:
 
-1. **Header:** mod icon and "Photo Mode Overlay". No close button (Esc may exit photo mode).
-2. **Format:** three-way selector: Thumb 1:1 · Preview 16:9 · YouTube 16:9.
+1. **Header:** dark bar like the game's, mod icon and "PHOTO MODE OVERLAY" in the game's title blue. No close button (Esc may exit photo mode).
+2. **Format:** three-way selector: Thumb 1:1 · Preview 16:9 · YouTube 16:9, styled like the game's tab buttons (selected = the game's blue).
 3. **Name:** optional text field, remembered between shots. Goes into the file name and into text set to "Use name". Placeholder: "Optional: map, asset or video".
-4. **Overlays:** one switch per row (see Overlays). Rows change with the format; everything else stays in place. The **Logo and text** row has **+ Text** and **+ Image** buttons.
-5. **Preset:** dropdown, **+** (save the current format's layers as a preset) and a button that opens the Images folder.
-6. **Capture:**
+4. **Overlays:** one checkbox per row (see Overlays), like the game's rows. Rows change with the format; everything else stays in place. *(Phase 2:* the **Logo and text** row with **+ Text** and **+ Image**.)
+5. **Preset:** dropdown, **+** (save the current format's layers as a preset) and a button that opens the Images folder. *(Phase 2.)*
+6. **Capture** *(Phase 3)*:
    - "Overlays with UI hidden": off by default.
    - "Save rough preview": on by default.
-7. **Footer:** the pill itself, set in as a darker rounded pill. The panel collapses **down** into it, so the capture button never moves.
+7. **Bottom row:** the pill itself (see Pill). Collapsing removes everything above it, so the bottom row's buttons never move.
+
+- **Phase 1 panel** shows only Header, Format, Name and the Overlays rows that exist in Phase 1 (Guides, Margins, Crop tint, Timestamp zone), plus the bottom row. Later phases add their rows; nothing is drawn greyed out ahead of time.
+- **Height:** if the panel doesn't fit the space it opens into (small screens, large UI scale, later phases), its body scrolls like the game's panel. It never covers the game's top-right buttons.
+- **First run:** panel open, docked, YouTube 16:9 selected, Thirds and Margins on.
+
+## Docking
+
+- **Docked (default):** sits directly on top of the game's photo mode panel, same width and left edge, with a small gap. Opens upward. Follows the game panel.
+- **Game panel hidden:** the docked pill drops to the bottom-right corner, where the game panel's bottom edge was, and still opens upward.
+- **Dragged away (undocked):** the pill stays exactly where it was put. The panel opens toward the side with more room: upward in the bottom half of the screen, downward in the top half. When it opens downward the bottom row becomes the top row; its buttons still don't move. The chevron points the way the panel will open, and the opposite way to close it.
+- **Re-dock:** drag the pill near the game panel's top edge and the dock spot lights up; let go to snap. Or double-click the grip.
+- Docked/undocked, the undocked position and open/collapsed are remembered between sessions. Positions are kept as fractions of the screen and clamped on screen, so a resolution change never loses the pill.
+- **Measure, don't hard-code:** the game panel stays the same pixel size at 1080p and 1440p (about 400 × 588 at 100% UI scale), so the dock position comes from the game panel's on-screen box each frame, not from fixed numbers.
 
 ## Pill (collapsed state)
 
-Left to right:
+The pill is the panel's bottom row on its own: identical in both states, same width as the panel. Left to right:
 
+0. **Grip:** drag handle (six dots). Double-click to re-dock.
 1. **Capture:** shows the game's own capture icon and triggers the game's own capture (same resolution, supersampling and save location). The pill and overlays are hidden for that frame.
-2. **Format badge:** fixed width, shows purpose and ratio ("Thumb 1:1"). Tap to cycle formats.
-3. **Overlay master toggle:** corners-and-thirds icon. On = highlighted tile; off = no tile, icon at about 40%. Turning it back on restores the previous mix of individual switches.
-4. **Expand:** chevron pointing up. In the full panel the same button points down (collapse).
+2. **Format badge:** fills the space between, shows purpose and ratio ("THUMB 1:1"). Click to cycle formats.
+3. **Overlay master toggle:** corners-and-thirds icon. On = the game's blue; off = plain button, icon at about 40%. Turning it back on restores the previous mix of individual switches.
+4. **Expand / collapse:** chevron; points the way the panel will open, and the other way to close it (see Docking).
 
-- **Draggable.** Remembers its position and whether it's a pill or the full panel.
+- Buttons are 40 × 40 squares like the game panel's bottom row.
+- **Draggable** by the grip; see Docking for where it goes and which way it opens.
 - **Fully hidden** with the mod's photo mode button or a hotkey.
 - The pill sits on top of the overlays; the game's photo mode panel is kept above the overlays too, so it stays usable.
 
@@ -118,16 +135,19 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 
 ## Visual style
 
-- Matches CS2 photo mode: dark teal panels, rounded-square buttons, light blue-grey glyphs.
+- An extension of CS2's photo mode panel: dark header bar with a title in the game's light blue, translucent blue-grey body, uppercase row labels, thin row dividers, square checkboxes, outlined dropdowns, 40 × 40 square buttons, the game's bright blue for selected or on.
+- **Use the game's own styles where possible:** reuse the photo mode panel's CSS classes and `cs2/ui` components (checkbox, dropdown, slider, buttons) so it follows the game's look and UI scale. Find the class names in the game's UI at build time. The mockups set the layout, not exact colours.
+- Font: the game's (Overpass).
 - Mod icon: viewfinder corners with a faint thirds grid.
-- Mockups: the "Photo Mode Overlay – 2.0 design" row on the claude.ai mockup canvas (full panel, pill, states sheet).
+- The game panel's **VTO** button becomes **PMO** and shows or hides PMO.
+- Mockups: `docs/mockups/` (pmo-panel.png, pmo-pill.png, pmo-states.png), drawn at 1920 × 1080; the source is the "Photo Mode Overlay – 2.0 design" row on the claude.ai mockup canvas.
 
 ## Build plan
 
-1. **Phase 1 — Frame and capture:** panel and pill (format selector, Name, overlay switches, collapse, drag, remembered state, hide), the three formats, Thumb crop with tint, Thirds guides, margins, timestamp zone, capture through the game's picture, `Shot_` names, clean shot and layout file (`format_version` 2), new folders with the one-time move, Options page (folders, hotkeys, keep game copy).
+1. **Phase 1 — Frame and capture:** panel and pill in the game's style (format selector, Name, overlay checkboxes, collapse, docking, drag, re-dock, remembered state, hide), the three formats, Thumb crop with tint, Thirds guides, margins, timestamp zone, capture through the game's picture, `Shot_` names, clean shot and layout file (`format_version` 2), new folders with the one-time move, Options page (folders, hotkeys, keep game copy).
 2. **Phase 2 — Logo and text:** per-format layers, + Text / + Image, on-screen editing with the floating toolbar, colour picker, Use name, presets per format.
 3. **Phase 3 — Extra outputs and backup:** rough preview, cropped copy, "Overlays with UI hidden", max detail, Back up / Restore, onboarding pointer.
-4. **Phase 4 — Later:** menu and loading layout (after example screenshots), more guide types, more hotkeys (show overlay, pill/panel, cycle format), default pill position.
+4. **Phase 4 — Later:** menu and loading layout (after example screenshots), more guide types, more hotkeys (show overlay, pill/panel, cycle format).
 
 Each phase ends with a build to try in the game before the next starts.
 
@@ -145,7 +165,8 @@ Each phase ends with a build to try in the game before the next starts.
 
 - [ ] Guide types beyond Thirds.
 - [ ] Hotkeys beyond capture, hide panel and guides: show overlay, pill/panel, cycle format.
-- [ ] Default pill position on first run.
+- [x] Default pill position on first run: docked on the game panel (see Docking).
+- [ ] What the game shows when its photo mode panel is collapsed with «, so the hidden-panel corner can be placed exactly.
 - [ ] Menu and loading layout: waiting on example screenshots of the new-game menu and first loading screen.
 - [ ] Whether "Overlays with UI hidden" is possible (the game may hide mod UI along with its own).
 
