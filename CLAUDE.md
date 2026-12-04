@@ -4,7 +4,20 @@ Cities: Skylines II mod that frames photo mode shots for PDX Mods thumbnails,
 PDX Mods previews and YouTube thumbnails, and saves them for ModShot.
 C# (.NET Framework 4.8, the official CS2 modding toolchain) plus a hand-written
 UI module (`.mjs`, the game's React and `cs2/*` modules, no UI build step).
-The project folder and assembly are still named `VideoThumbnailOverlay` (the 0.x name).
+The repo folder is `PhotoModeOverlay`, but the project, assembly, namespace and
+`.mjs` inside it are still named `VideoThumbnailOverlay` (the 0.x name).
+Git: `master` holds Video Thumbnail Overlay 0.3.0; all 2.0 work happens on `v2`.
+
+## First task on v2
+
+Before any Phase 1 work, rename the project to Photo Mode Overlay in one go:
+project folder and `.csproj`, `.slnx` entry, assembly name, root namespace, the UI
+module file (`PhotoModeOverlay.mjs`, matching the DLL name) and its binding group,
+the Options page's `FileLocation`, and the photo mode button label.
+Then tell the user, in plain steps, to:
+- delete the old `VideoThumbnailOverlay` folder from the game's `Mods` folder
+  (otherwise both mods load), and
+- expect the Options page settings (hotkeys and so on) to reset once.
 
 ## Specs
 
