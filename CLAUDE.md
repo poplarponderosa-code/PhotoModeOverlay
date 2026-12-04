@@ -6,7 +6,7 @@ C# (.NET Framework 4.8, the official CS2 modding toolchain) plus a hand-written
 UI module (`.mjs`, the game's React and `cs2/*` modules, no UI build step).
 The repo folder is `PhotoModeOverlay`, but the project, assembly, namespace and
 `.mjs` inside it are still named `VideoThumbnailOverlay` (the 0.x name).
-Git: `master` holds Video Thumbnail Overlay 0.3.0; all 2.0 work happens on `v2`.
+Git: `main` holds Video Thumbnail Overlay 0.3.0; all 2.0 work happens on `v2`.
 
 ## First task on v2
 
