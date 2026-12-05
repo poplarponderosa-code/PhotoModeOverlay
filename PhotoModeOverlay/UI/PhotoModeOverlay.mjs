@@ -2,11 +2,11 @@
  * Cities: Skylines II UI Module
  *
  * Id: PhotoModeOverlay
- * Version: 0.3.0
+ * Version: 2.0.0
  * Dependencies:
  *
- * Hand-written (no build step). Uses the game's own React and cs2/* modules, like
- * Map Thumbnail Generator's compiled module does.
+ * Hand-written (no build step). Uses the game's own React and cs2/* modules, and the game's own
+ * photo mode classes and components, so the panel looks like (and scales with) the game's panel.
  */
 
 const React = window.React;
@@ -20,39 +20,143 @@ const stateBinding = api.bindValue(G, "state", "{}");
 const hotkeyBinding = api.bindValue(G, "hotkey", "");
 const shutterBinding = api.bindValue(G, "shutter", "");
 
-const photoPanelClasses = (modding.getModule("game-ui/game/components/photo-mode/photo-mode-panel.module.scss", "classes") || {});
-const transparentButton = modding.getModule("game-ui/game/themes/transparent-button.module.scss", "classes");
+// The game's own state: which panel is open, and whether its UI is hidden ("Hide UI" = free camera screen).
+// Photo mode stays the active panel while the UI is hidden, even though the photo mode panel (and our
+// PMO button in it) is gone, so this is what tells "UI hidden" apart from "left photo mode".
+const activePanelBinding = api.bindValue("game", "activePanel", null);
+const activeScreenBinding = api.bindValue("game", "activeScreen", 0);
+const PHOTO_MODE_PANEL = "Game.UI.InGame.PhotoModePanel";
+const SCREEN_FREE_CAMERA = 1;
 
-// ---------------------------------------------------------------- shared store
+const log = (msg) => console.log("[PhotoModeOverlay] " + msg);
 
-const DEFAULT_GUIDES = { thirds: true, centre: false, safe_margin: false, safe_margin_pct: 5, timestamp_zone: true };
+// ---------------------------------------------------------------- the game's own styles and components
 
-function emptyLayout() {
-  return { format_version: 1, created_by: "", map_name: "", image: null, preset: "", guides: { ...DEFAULT_GUIDES }, layers: [] };
+/** Looks up one of the game's UI modules; missing ones fall back to plain elements. */
+function gameModule(path, name) {
+  try {
+    const m = modding.getModule(path, name);
+    if (!m) log("Not found in the game's UI: " + path + " / " + name);
+    return m;
+  } catch (e) {
+    log("Not found in the game's UI: " + path + " / " + name + ": " + e);
+    return undefined;
+  }
 }
+
+const cls = {
+  photo: gameModule("game-ui/game/components/photo-mode/photo-mode-panel.module.scss", "classes") || {},
+  photoTheme: gameModule("game-ui/game/components/photo-mode/photo-mode-panel-theme.module.scss", "classes") || {},
+  panel: gameModule("game-ui/common/panel/panel.module.scss", "classes") || {},
+  panelTheme: gameModule("game-ui/common/panel/themes/default.module.scss", "classes") || {},
+  row: gameModule("game-ui/game/components/photo-mode/widgets/photo-mode-container.module.scss", "classes") || {},
+  toggle: gameModule("game-ui/game/widgets/toggle-field/toggle-field.module.scss", "classes"),
+  dropdownTheme: gameModule("game-ui/menu/themes/dropdown.module.scss", "classes"),
+  dropdownField: gameModule("game-ui/game/widgets/dropdown-field/dropdown-field.module.scss", "classes") || {},
+};
+const GameCheckbox = gameModule("game-ui/common/input/toggle/checkbox/checkbox.tsx", "Checkbox");
+const GameDropdown = gameModule("game-ui/common/input/dropdown/dropdown.tsx", "Dropdown") || ui.Dropdown;
+const GameDropdownItem = gameModule("game-ui/common/input/dropdown/items/dropdown-item.tsx", "DropdownItem") || ui.DropdownItem;
+const GameDropdownToggle = gameModule("game-ui/common/input/dropdown/dropdown-toggle.tsx", "DropdownToggle") || ui.DropdownToggle;
+const GameSlider = gameModule("game-ui/common/input/slider/slider.tsx", "Slider");
+
+const cx = (...names) => names.filter((n) => typeof n === "string" && n).join(" ");
+
+/** If one of the game's components fails to draw, show a plain stand-in instead of breaking the panel. */
+class Safe extends React.Component {
+  constructor(props) { super(props); this.state = { failed: false }; }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(e) { log("A game component failed; using a plain one instead: " + e); }
+  render() { return this.state.failed ? this.props.fallback || null : this.props.children; }
+}
+
+// ---------------------------------------------------------------- formats and overlays
+
+const FORMATS = [
+  { key: "thumb", label: "Thumb 1:1", tab: "Thumb 1:1" },
+  { key: "preview", label: "Preview 16:9", tab: "Preview 16:9" },
+  { key: "youtube", label: "YouTube 16:9", tab: "YouTube 16:9" },
+];
+const THUMB_W = 9 / 16; // a square inside the 16:9 frame
+
+/** YouTube red, see-through so it reads as a zone rather than a solid block. */
+const TIMESTAMP_RED = "rgba(255,0,0,0.6)";
+
+const GUIDE_TYPES = [{ value: "thirds", label: "Thirds" }]; // more guide types later
+
+/** The panel's overlay switches. Stored in PMO's own ui_settings.json, not a shared file. */
+const DEFAULT_OVERLAYS = {
+  guidesOn: true, guides: "thirds",
+  margins: true, margin_pct: 5,
+  crop_tint: true, crop_tint_opacity: 0.6,
+  timestamp_zone: true,
+  pdx_badge: true,
+  loading_screen: false,
+};
+
+/** Overlay rows in panel order, and the formats each one applies to. */
+const OVERLAY_ROWS = [
+  { key: "guidesOn", label: "Guides", formats: ["thumb", "preview", "youtube"] },
+  { key: "margins", label: "Margins", formats: ["thumb", "preview", "youtube"] },
+  { key: "crop_tint", label: "Crop tint", formats: ["thumb"] },
+  { key: "timestamp_zone", label: "Video timestamp", formats: ["youtube"] },
+  { key: "pdx_badge", label: "PDX Mods badge", formats: ["thumb"] },
+  { key: "loading_screen", label: "Loading screen", formats: ["preview"] },
+];
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
+
+/** The format's crop, as fractions of the clean 16:9 frame (docs/SHARED-FORMATS.md). */
+function cropFor(format, thumbCropX) {
+  if (format === "thumb") return { x: round(clamp(thumbCropX, 0, 1 - THUMB_W), 5), y: 0, w: THUMB_W, h: 1 };
+  return { x: 0, y: 0, w: 1, h: 1 };
+}
+
+/** The overlays object for the layout file. Rows that don't apply to the format are left out. */
+function overlaysFor(format, o) {
+  const out = {
+    // The shared doc names the guide type ("thirds"); "none" records the Guides switch being off.
+    guides: o.guidesOn ? o.guides : "none",
+    margins: !!o.margins,
+    margin_pct: o.margin_pct,
+  };
+  if (format === "thumb") { out.crop_tint = !!o.crop_tint; out.crop_tint_opacity = o.crop_tint_opacity; }
+  if (format === "youtube") out.timestamp_zone = !!o.timestamp_zone;
+  if (format === "thumb") out.pdx_badge = !!o.pdx_badge;
+  if (format === "preview") out.loading_screen = !!o.loading_screen;
+  return out;
+}
+
+/** Same centred 16:9 frame the C# side crops to. */
+function frameRect(W, H) {
+  let w = W, hh = H;
+  if (W * 9 > H * 16) w = Math.round((H * 16) / 9);
+  else if (W * 9 < H * 16) hh = Math.round((W * 9) / 16);
+  return { x: Math.floor((W - w) / 2), y: Math.floor((H - hh) / 2), w, h: hh };
+}
+
+// ---------------------------------------------------------------- store
 
 const store = {
   s: {
-    inPhotoMode: false,
-    open: false,
-    panelHidden: false,
-    showGuides: true,
-    layout: emptyLayout(),
+    inPhotoMode: false,      // our PMO button is in the game's photo mode panel right now
+    photoActive: false,      // photo mode is on (also while the game's UI is hidden)
+    open: true,              // PMO shown at all (the PMO button in the game's panel)
+    panelHidden: false,      // the pill and panel hidden by the hotkey; overlays stay
+    collapsed: false,        // only the bottom row (the pill) shows
+    format: "youtube",       // first run: YouTube 16:9
+    thumbCropX: (1 - THUMB_W) / 2,
+    overlays: { ...DEFAULT_OVERLAYS },
+    overlaysOn: true,        // the pill's master switch; the individual switches are kept as they are
     mapName: "",
-    selected: -1,
+    working: {},             // current_layout.json as read: layers etc. are kept for Phase 2
+    uiExtra: {},             // fields in ui_settings.json this version doesn't use, kept on save
     restored: false,
-    editFolders: false,
-    rootMounted: false,
-    panelPos: null,          // {x, y} in px once the panel has been dragged
-    maxDetail: false,        // raise level of detail before capturing
-    waitSeconds: 3,          // how long to wait after raising detail
     uiRestored: false,
+    rootMounted: false,
     hotkeysInGame: false,
-    capturing: false,        // true while the game takes its picture: our overlay and panel get out of the way
-    format: "youtube",       // "thumb" | "preview" | "youtube" (first run: YouTube 16:9)
-    thumbCropX: 0.21875,     // left edge of the Thumb crop, fraction of the 16:9 frame (centred)
-    recentColours: [],
-    photoPanelHidden: false, // the game's own photo mode panel, hidden from our panel
+    capturing: false,        // true while the game takes its picture: everything of ours gets out of the way
   },
   listeners: new Set(),
   set(patch) {
@@ -80,142 +184,62 @@ function useServerState() {
   }, [raw]);
 }
 
-// ---------------------------------------------------------------- helpers
+// ---------------------------------------------------------------- saving state
 
-const clone = (o) => JSON.parse(JSON.stringify(o));
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
-
-function normAngle(a) {
-  a = ((a + 180) % 360 + 360) % 360 - 180;
-  return round(a, 2);
+let uiTimer = null;
+function scheduleUiSave() {
+  if (!store.s.uiRestored) return;
+  if (uiTimer) clearTimeout(uiTimer);
+  uiTimer = setTimeout(() => {
+    const s = store.s;
+    api.trigger(G, "saveUi", JSON.stringify({
+      ...s.uiExtra, format_version: 1,
+      open: s.open, collapsed: s.collapsed, format: s.format, thumbCropX: s.thumbCropX,
+      overlays: s.overlays, overlaysOn: s.overlaysOn,
+    }));
+  }, 400);
 }
 
-/** Only the four classic Windows styles are split off; weights stay in the family ("Arial Black"). */
-function splitFace(face) {
-  face = (face || "").trim();
-  for (const style of ["Bold Italic", "Regular", "Italic", "Bold"]) {
-    if (face.toLowerCase().endsWith(" " + style.toLowerCase())) {
-      return { family: face.slice(0, face.length - style.length - 1).trim(), style };
-    }
-  }
-  return { family: face, style: "Regular" };
+let workTimer = null;
+function scheduleWorkingSave() {
+  if (!store.s.restored) return;
+  if (workTimer) clearTimeout(workTimer);
+  workTimer = setTimeout(() => api.trigger(G, "saveWorking", JSON.stringify({ ...store.s.working, map_name: store.s.mapName.trim() })), 600);
 }
 
-const faceOf = (l) => (l.font_style && l.font_style !== "Regular" ? `${l.font_family} ${l.font_style}` : l.font_family);
-
-/** Same centred 16:9 frame the C# side crops to. */
-function frameRect(W, H) {
-  let w = W, hh = H;
-  if (W * 9 > H * 16) w = Math.round((H * 16) / 9);
-  else if (W * 9 < H * 16) hh = Math.round((W * 9) / 16);
-  return { x: Math.floor((W - w) / 2), y: Math.floor((H - hh) / 2), w, h: hh };
+function setOverlay(key, value) {
+  store.set((s) => ({ overlays: { ...s.overlays, [key]: value } }));
+  scheduleUiSave();
 }
 
-function hexToRgba(hex, a) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
-  const n = m ? parseInt(m[1], 16) : 0;
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+function setFormat(format) {
+  store.set({ format });
+  scheduleUiSave();
 }
 
-function newTextLayer() {
-  return {
-    type: "text", id: "t" + Date.now().toString(36), visible: true,
-    text: "Your text here", follow_name: false,
-    font_family: "Arial Black", font_style: "Regular", size: 0.12, color: "#FFFFFF",
-    align: "center", line_spacing: 1.0, x: 0.5, y: 0.5, rotation: 0,
-    outline: { enabled: true, color: "#000000", width: 0.006 },
-    shadow: { enabled: false, color: "#000000", opacity: 0.6, offset_x: 0.004, offset_y: 0.006, blur: 0.008 },
-  };
+function cycleFormat() {
+  const i = FORMATS.findIndex((f) => f.key === store.s.format);
+  setFormat(FORMATS[(i + 1) % FORMATS.length].key);
 }
 
-function newImageLayer(file) {
-  return {
-    type: "image", id: "i" + Date.now().toString(36), visible: true,
-    file, x: 0.12, y: 0.18, width: 0.15, rotation: 0,
-    outline: { enabled: true, color: "#FFFFFF", width: 0.006 },
-  };
-}
-
-function setLayout(fn) {
-  store.set((s) => ({ layout: fn(clone(s.layout)) }));
-}
-
-function updateLayer(i, fn) {
-  setLayout((lay) => {
-    if (lay.layers[i]) lay.layers[i] = fn(lay.layers[i]) || lay.layers[i];
-    return lay;
-  });
-}
-
-function layoutForSave() {
-  const s = store.s;
-  const lay = clone(s.layout);
-  lay.map_name = s.mapName.trim();
-  for (const l of lay.layers) if (l.type === "text" && l.follow_name) l.text = s.mapName.trim();
-  return lay;
-}
-
-const FORMATS = [
-  { key: "thumb", label: "Thumb 1:1" },
-  { key: "preview", label: "Preview 16:9" },
-  { key: "youtube", label: "YouTube 16:9" },
-];
-const THUMB_W = 9 / 16; // a square inside the 16:9 frame
-
-/** The format's crop, as fractions of the clean 16:9 frame (docs/SHARED-FORMATS.md). */
-function cropFor(format, thumbCropX) {
-  if (format === "thumb") return { x: round(clamp(thumbCropX, 0, 1 - THUMB_W), 5), y: 0, w: THUMB_W, h: 1 };
-  return { x: 0, y: 0, w: 1, h: 1 };
-}
-
-/** The overlays object for the layout file. Rows that don't apply to the format are left out. */
-function overlaysFor(format, g) {
-  const o = {
-    // The shared doc names the guide type ("thirds"); "none" records the Guides switch being off.
-    guides: g.thirds ? "thirds" : "none",
-    margins: !!g.safe_margin,
-    margin_pct: g.safe_margin_pct == null ? 5 : g.safe_margin_pct,
-  };
-  if (format === "thumb") { o.crop_tint = true; o.crop_tint_opacity = 0.6; }
-  o.logo_text = true;
-  if (format === "youtube") o.timestamp_zone = !!g.timestamp_zone;
-  if (format === "thumb") o.pdx_badge = true;
-  if (format === "preview") o.loading_screen = false;
-  return o;
-}
-
-/** Layers are relative to the crop in the layout file: x, y as fractions of the crop; image width of the crop's width. */
-function layerToCrop(l, crop) {
-  const c = clone(l);
-  c.x = round((l.x - crop.x) / crop.w);
-  c.y = round((l.y - crop.y) / crop.h);
-  if (c.type === "image" && typeof l.width === "number") c.width = round(l.width / crop.w);
-  return c; // lengths (size, outline, shadow) are fractions of height, and the crop is full height
-}
+// ---------------------------------------------------------------- capture
 
 /** What the panel sends with a capture; the C# side adds format_version, created_by, image and map_name. */
 function captureLayout() {
   const s = store.s;
-  const lay = layoutForSave();
-  const crop = cropFor(s.format, s.thumbCropX);
-  const out = { ...lay, format: s.format, crop, overlays: overlaysFor(s.format, lay.guides || DEFAULT_GUIDES) };
-  delete out.guides; // format 1 only
-  out.layers = (lay.layers || []).map((l) => layerToCrop(l, crop));
-  return out;
+  return {
+    preset: "",
+    format: s.format,
+    crop: cropFor(s.format, s.thumbCropX),
+    overlays: overlaysFor(s.format, s.overlays),
+    layers: [], // text and images arrive in Phase 2
+  };
 }
 
 function capture() {
   const s = store.s;
-  api.trigger(G, "capture", JSON.stringify({ name: s.mapName, layout: captureLayout(), options: { maxDetail: s.maxDetail, waitSeconds: s.waitSeconds } }));
-}
-
-// Save the working layout (debounced) so everything is remembered between sessions.
-let saveTimer = null;
-function scheduleWorkingSave() {
-  if (!store.s.restored) return;
-  if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => api.trigger(G, "saveWorking", JSON.stringify(layoutForSave())), 600);
+  // Max detail moves to Options in Phase 3; until then captures never change the level of detail.
+  api.trigger(G, "capture", JSON.stringify({ name: s.mapName, layout: captureLayout(), options: { maxDetail: false } }));
 }
 
 // ---------------------------------------------------------------- the game's photo mode panel
@@ -236,7 +260,10 @@ function findTakePictureButton() {
 
 function pressGameShutter() {
   const btn = findTakePictureButton();
-  if (!btn) return false;
+  if (!btn) {
+    // The game's UI is hidden, so its button isn't on screen: call what the button calls.
+    try { api.trigger("photoMode", "takeScreenshot"); return true; } catch (e) { log("takeScreenshot failed: " + e); return false; }
+  }
   if (typeof btn.click === "function") btn.click();
   else btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   return true;
@@ -244,734 +271,400 @@ function pressGameShutter() {
 
 /** The photo mode panel itself: the highest ancestor of our button that uses the panel's CSS classes. */
 function findPhotoPanel() {
-  const names = Object.values(photoPanelClasses || {}).filter((v) => typeof v === "string" && v);
+  const names = Object.values(cls.photo || {}).filter((v) => typeof v === "string" && v);
   let found = null;
   for (let el = pmoButtonEl && pmoButtonEl.parentElement; el && el !== document.body; el = el.parentElement) {
-    const cls = typeof el.className === "string" ? el.className.split(/\s+/) : [];
-    if (cls.some((c) => names.includes(c))) found = el;
+    const list = typeof el.className === "string" ? el.className.split(/\s+/) : [];
+    if (list.some((c) => names.includes(c))) found = el;
   }
   return found;
 }
 
-/** Puts the game's photo mode panel above our overlay so it stays usable while the overlay shows. */
+// Our full-screen layer (overlays below, our panel and pill above them).
+let rootEl = null;
+
+// The game's Hide UI adds "hide-ui" to <body>, and its CSS then sets opacity 0 on everything in the
+// game's UI container, which includes our layer. While the UI is hidden, the overlays are drawn in
+// a layer of our own outside that container instead.
+const ReactDOM = window.ReactDOM;
+let hiddenUiHost = null;
+function hiddenUiLayer() {
+  if (!hiddenUiHost) {
+    hiddenUiHost = document.createElement("div");
+    hiddenUiHost.id = "pmo-hidden-ui-overlays";
+    Object.assign(hiddenUiHost.style, { position: "absolute", left: "0", top: "0", right: "0", bottom: "0", pointerEvents: "none" });
+    document.body.appendChild(hiddenUiHost);
+  }
+  return hiddenUiHost;
+}
+
+/** Only ever sets z-index: changing the game's position styles moved its panel to the left. */
+function raise(el) {
+  el.style.zIndex = "1000";
+}
+
+/**
+ * Puts the game's photo mode panel above our overlays so it stays usable and the overlays go under it.
+ * The panel sits in a layout wrapper with a transform (its own stacking context), so a z-index on the
+ * panel alone stays trapped: raise every element from the panel up to where it meets our layer's branch.
+ */
 function raisePhotoPanel() {
   const panel = findPhotoPanel();
-  if (!panel) return;
-  try {
-    const pos = window.getComputedStyle ? window.getComputedStyle(panel).position : panel.style.position;
-    if (!pos || pos === "static") panel.style.position = "relative";
-  } catch (e) { /* leave position alone */ }
-  panel.style.zIndex = "1000";
+  if (!panel || !rootEl) return;
+  const ours = new Set();
+  for (let el = rootEl; el; el = el.parentElement) ours.add(el);
+  for (let el = panel; el && el !== document.body && !ours.has(el); el = el.parentElement) raise(el);
 }
 
-function setPhotoPanelHidden(hidden) {
-  const panel = findPhotoPanel();
-  if (panel) panel.style.visibility = hidden ? "hidden" : "";
-  store.set({ photoPanelHidden: hidden && !!panel });
-  return !!panel;
-}
+/**
+ * The game panel's on-screen box, read every frame (never hard-coded: it changes with UI scale).
+ * Returns { box, last }: box is null while the panel isn't showing; last is the last box seen.
+ */
+let raisedPanel = null;
 
-let uiTimer = null;
-function scheduleUiSave() {
-  if (!store.s.uiRestored) return;
-  if (uiTimer) clearTimeout(uiTimer);
-  uiTimer = setTimeout(() => {
-    const s = store.s;
-    api.trigger(G, "saveUi", JSON.stringify({ format_version: 1, panel: s.panelPos, format: s.format, thumbCropX: s.thumbCropX, maxDetail: s.maxDetail, waitSeconds: s.waitSeconds, recentColours: s.recentColours }));
-  }, 400);
-}
-
-// ---------------------------------------------------------------- styles
-
-const C = {
-  panel: "rgba(24,32,42,0.95)", line: "rgba(255,255,255,0.10)", text: "#E6ECF2", dim: "#9AA8B6",
-  field: "rgba(10,15,20,0.85)", accent: "#4CB3E6", accentDark: "#0B1218", sel: "rgba(76,179,230,0.25)", bad: "#FF6B6B", ok: "#7BD88F",
-};
-
-const st = {
-  panel: {
-    position: "absolute", right: "16rem", top: "80rem", width: "380rem", maxHeight: "calc(100% - 120rem)",
-    display: "flex", flexDirection: "column", background: C.panel, border: `1rem solid ${C.line}`, borderRadius: "8rem",
-    color: C.text, padding: "12rem 14rem", pointerEvents: "auto", fontSize: "14rem",
-  },
-  row: { display: "flex", alignItems: "center", marginBottom: "6rem" },
-  label: { width: "72rem", flexShrink: 0, color: C.dim, fontSize: "12rem" },
-  sec: { color: C.text, fontSize: "12rem", fontWeight: "bold", letterSpacing: "1rem", textTransform: "uppercase", margin: "10rem 0 6rem", display: "flex", justifyContent: "space-between", alignItems: "center" },
-  input: { flex: 1, minWidth: 0, height: "30rem", background: C.field, border: `1rem solid ${C.line}`, borderRadius: "4rem", color: C.text, padding: "0 8rem", fontSize: "13rem" },
-  btn: { height: "30rem", padding: "0 10rem", background: "rgba(42,53,66,1)", border: `1rem solid ${C.line}`, borderRadius: "4rem", color: C.text, fontSize: "13rem", marginRight: "4rem", cursor: "pointer" },
-  btnOn: { background: C.sel, border: `1rem solid ${C.accent}` },
-  small: { color: C.dim, fontSize: "12rem" },
-};
-
-function Btn(props) {
-  const { on, style, children, title, ...rest } = props;
-  return h("button", { ...rest, title, style: { ...st.btn, ...(on ? st.btnOn : null), ...style } }, children);
-}
-
-function Toggle({ on, onClick, children }) {
-  return h(Btn, { on, onClick, style: { marginBottom: "4rem" } }, (on ? "✓ " : "") + children);
-}
-
-function Stepper({ value, onChange, step, min, max, format, width }) {
-  return h("div", { style: { display: "flex", alignItems: "center" } },
-    h(Btn, { onClick: () => onChange(round(clamp(value - step, min, max))) }, "−"),
-    h("div", { style: { width: width || "64rem", textAlign: "center", fontSize: "13rem" } }, format(value)),
-    h(Btn, { onClick: () => onChange(round(clamp(value + step, min, max))) }, "+"));
-}
-
-const SWATCHES = ["#FFFFFF", "#000000", "#FFD23F", "#FF5A36", "#4CB3E6", "#7BD88F"];
-
-function hexToHsv(hex) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
-  const n = m ? parseInt(m[1], 16) : 0xffffff;
-  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-  let hue = 0;
-  if (d) {
-    if (max === r) hue = ((g - b) / d) % 6;
-    else if (max === g) hue = (b - r) / d + 2;
-    else hue = (r - g) / d + 4;
-    hue = (hue * 60 + 360) % 360;
-  }
-  return { h: hue, s: max ? d / max : 0, v: max };
-}
-
-function hsvToHex(hue, sat, val) {
-  const c = val * sat, x = c * (1 - Math.abs(((hue / 60) % 2) - 1)), m = val - c;
-  const [r, g, b] = hue < 60 ? [c, x, 0] : hue < 120 ? [x, c, 0] : hue < 180 ? [0, c, x] : hue < 240 ? [0, x, c] : hue < 300 ? [x, 0, c] : [c, 0, x];
-  const to = (v) => Math.round((v + m) * 255).toString(16).padStart(2, "0");
-  return ("#" + to(r) + to(g) + to(b)).toUpperCase();
-}
-
-function rememberColour(c) {
-  const list = [c, ...store.s.recentColours.filter((x) => x !== c)].slice(0, 8);
-  store.set({ recentColours: list });
-  scheduleUiSave();
-}
-
-/** Swatches, recent colours, a hex box, and (opened with the colour square) a shade square + hue slider. */
-function ColourPicker({ value, onChange }) {
-  const [draft, setDraft] = React.useState(value);
-  const [open, setOpen] = React.useState(false);
-  const [hsv, setHsv] = React.useState(() => hexToHsv(value));
-  const squareEl = React.useRef(null);
-  const hueEl = React.useRef(null);
-  const recent = useStore().recentColours;
-  React.useEffect(() => { setDraft(value); if ((value || "").toUpperCase() !== hsvToHex(hsv.h, hsv.s, hsv.v)) setHsv(hexToHsv(value)); }, [value]);
-
-  const pick = (c, remember) => { store.s.lastPicked = c; onChange(c); if (remember) rememberColour(c); };
-  const fromSquare = (ev) => {
-    const r = squareEl.current.getBoundingClientRect();
-    const sat = clamp((ev.clientX - r.left) / r.width, 0, 1), val = clamp(1 - (ev.clientY - r.top) / r.height, 0, 1);
-    setHsv((o) => { const n = { ...o, s: sat, v: val }; pick(hsvToHex(n.h, n.s, n.v)); return n; });
-  };
-  const fromHue = (ev) => {
-    const r = hueEl.current.getBoundingClientRect();
-    const hue = clamp((ev.clientX - r.left) / r.width, 0, 0.9999) * 360;
-    setHsv((o) => { const n = { ...o, h: hue }; pick(hsvToHex(n.h, n.s, n.v)); return n; });
-  };
-  const drag = (handler) => (e) => { handler(e); startDrag(e, (ev) => handler(ev), () => rememberColour(store.s.lastPicked || value)); };
-
-  const sw = (c, key) => h("button", {
-    key, title: c, onClick: () => pick(c, true),
-    style: { width: "22rem", height: "22rem", marginRight: "4rem", marginBottom: "4rem", borderRadius: "3rem", background: c, cursor: "pointer",
-      border: `2rem solid ${value && value.toUpperCase() === c ? C.accent : "rgba(255,255,255,0.25)"}` },
-  });
-
-  return h("div", { style: { flex: 1, minWidth: 0 } },
-    h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap" } },
-      h("button", {
-        title: open ? "Close the colour picker" : "Open the colour picker",
-        onClick: () => { setHsv(hexToHsv(value)); setOpen(!open); },
-        style: { width: "30rem", height: "30rem", marginRight: "6rem", marginBottom: "4rem", borderRadius: "4rem", background: value, cursor: "pointer", border: `2rem solid ${open ? C.accent : "rgba(255,255,255,0.5)"}` },
-      }),
-      SWATCHES.map((c) => sw(c, "s" + c)),
-      h("input", {
-        style: { ...st.input, flex: "0 0 84rem", marginBottom: "4rem" }, value: draft,
-        onChange: (e) => {
-          const v = e.target.value;
-          setDraft(v);
-          if (/^#[0-9a-fA-F]{6}$/.test(v)) pick(v.toUpperCase(), true);
-        },
-      })),
-    recent.length ? h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap" } },
-      h("span", { style: { ...st.small, marginRight: "6rem", marginBottom: "4rem" } }, "Recent"),
-      recent.map((c) => sw(c, "r" + c))) : null,
-    open ? h("div", { style: { marginTop: "4rem" } },
-      h("div", {
-        ref: squareEl, onMouseDown: drag(fromSquare),
-        style: { position: "relative", width: "100%", height: "120rem", borderRadius: "4rem", background: hsvToHex(hsv.h, 1, 1), cursor: "crosshair", overflow: "hidden" },
-      },
-        h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, background: "linear-gradient(to right, #FFFFFF, rgba(255,255,255,0))" } }),
-        h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0), #000000)" } }),
-        h("div", { style: { position: "absolute", left: `calc(${hsv.s * 100}% - 6rem)`, top: `calc(${(1 - hsv.v) * 100}% - 6rem)`, width: "12rem", height: "12rem", borderRadius: "50%", border: "2rem solid #fff", boxShadow: "0 0 2rem #000", pointerEvents: "none" } })),
-      h("div", {
-        ref: hueEl, onMouseDown: drag(fromHue),
-        style: { position: "relative", width: "100%", height: "14rem", marginTop: "6rem", borderRadius: "7rem", cursor: "pointer",
-          background: "linear-gradient(to right, #FF0000, #FFFF00, #00FF00, #00FFFF, #0000FF, #FF00FF, #FF0000)" },
-      },
-        h("div", { style: { position: "absolute", left: `calc(${(hsv.h / 360) * 100}% - 4rem)`, top: "-2rem", width: "8rem", height: "18rem", borderRadius: "3rem", border: "2rem solid #fff", boxShadow: "0 0 2rem #000", pointerEvents: "none" } }))) : null);
-}
-
-// ---------------------------------------------------------------- overlay (layers + guides)
-
-function startDrag(e, onMove, onEnd) {
-  e.stopPropagation();
-  e.preventDefault();
-  const sx = e.clientX, sy = e.clientY;
-  const move = (ev) => onMove(ev, ev.clientX - sx, ev.clientY - sy);
-  const up = () => {
-    document.removeEventListener("mousemove", move);
-    document.removeEventListener("mouseup", up);
-    if (onEnd) onEnd();
-  };
-  document.addEventListener("mousemove", move);
-  document.addEventListener("mouseup", up);
-}
-
-function Handle({ style, onMouseDown, round: isRound }) {
-  return h("div", {
-    onMouseDown,
-    style: {
-      position: "absolute", width: "12px", height: "12px", background: "#fff", border: `2px solid ${C.accent}`,
-      borderRadius: isRound ? "50%" : "0", pointerEvents: "auto", cursor: "pointer", ...style,
-    },
-  });
-}
-
-function LayerView({ layer, index, frame, frameEl, selected, interactive, imageHost, revision, mapName }) {
-  const [broken, setBroken] = React.useState(false);
-  React.useEffect(() => setBroken(false), [layer.file, revision]);
-  if (layer.visible === false) return null;
-
-  const ax = layer.x * frame.w, ay = layer.y * frame.h;
-
-  const anchorOnScreen = () => {
-    const r = frameEl.current ? frameEl.current.getBoundingClientRect() : { left: frame.x, top: frame.y };
-    return { x: r.left + ax, y: r.top + ay };
-  };
-
-  const select = () => { if (store.s.selected !== index) store.set({ selected: index }); };
-
-  const onBodyDown = (e) => {
-    if (!interactive) return;
-    select();
-    const x0 = layer.x, y0 = layer.y;
-    startDrag(e, (ev, dx, dy) => updateLayer(index, (l) => {
-      l.x = round(clamp(x0 + dx / frame.w, -0.5, 1.5));
-      l.y = round(clamp(y0 + dy / frame.h, -0.5, 1.5));
-      return l;
-    }));
-  };
-
-  const onResizeDown = (e) => {
-    const a = anchorOnScreen();
-    const d0 = Math.max(4, Math.hypot(e.clientX - a.x, e.clientY - a.y));
-    const key = layer.type === "text" ? "size" : "width";
-    const v0 = layer[key];
-    startDrag(e, (ev) => updateLayer(index, (l) => {
-      const d = Math.hypot(ev.clientX - a.x, ev.clientY - a.y);
-      l[key] = round(clamp((v0 * d) / d0, 0.01, 2));
-      return l;
-    }));
-  };
-
-  const onRotateDown = (e) => {
-    const a = anchorOnScreen();
-    startDrag(e, (ev) => updateLayer(index, (l) => {
-      let deg = (Math.atan2(ev.clientY - a.y, ev.clientX - a.x) * 180) / Math.PI + 90;
-      if (!ev.shiftKey) deg = Math.round(deg / 5) * 5;
-      l.rotation = normAngle(deg);
-      return l;
-    }));
-  };
-
-  let body;
-  let shiftX = "-50%";
-  if (layer.type === "text") {
-    const px = layer.size * frame.h;
-    const text = layer.follow_name ? (mapName || "Your text here") : (layer.text || " ");
-    const o = layer.outline || {};
-    const sh = layer.shadow || {};
-    const shadow = sh.enabled
-      ? `${(sh.offset_x || 0) * frame.h}px ${(sh.offset_y || 0) * frame.h}px ${(sh.blur || 0) * frame.h}px ${hexToRgba(sh.color, sh.opacity == null ? 0.6 : sh.opacity)}`
-      : "none";
-    shiftX = layer.align === "left" ? "0%" : layer.align === "right" ? "-100%" : "-50%";
-    const textStyle = {
-      fontSize: px + "px", lineHeight: px * 1.2 * (layer.line_spacing || 1) + "px",
-      whiteSpace: "pre", textAlign: layer.align || "center", fontWeight: "bold",
-    };
-    // The game's UI doesn't draw text outlines, so draw copies of the text in the
-    // outline colour around it (a ring of offsets), with the real text on top.
-    const ow = o.enabled ? Math.max(1, (o.width || 0) * frame.h) : 0;
-    const offsets = [];
-    if (ow > 0) {
-      const rings = ow > 5 ? [ow, ow / 2] : [ow];
-      for (const r of rings) {
-        const steps = r > 3 ? 16 : 8;
-        for (let k = 0; k < steps; k++) {
-          const a = (k / steps) * Math.PI * 2;
-          offsets.push([Math.cos(a) * r, Math.sin(a) * r]);
-        }
+function useGamePanelBox() {
+  const [state, setState] = React.useState({ box: null, last: null });
+  React.useEffect(() => {
+    let frame = 0, prevKey = "";
+    const tick = () => {
+      const el = findPhotoPanel();
+      if (el && el !== raisedPanel) { raisedPanel = el; raisePhotoPanel(); }
+      let box = null;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        let visible = r.width > 0 && r.height > 0;
+        try { visible = visible && window.getComputedStyle(el).visibility !== "hidden"; } catch (e) { /* keep */ }
+        if (visible) box = { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom), width: Math.round(r.width) };
       }
-    }
-    body = h("div", { style: { position: "relative" } },
-      offsets.map(([dx, dy], k) => h("div", {
-        key: k,
-        style: { ...textStyle, position: "absolute", left: dx + "px", top: dy + "px", color: o.color || "#000000", textShadow: shadow },
-      }, text)),
-      h("div", { style: { ...textStyle, position: "relative", color: layer.color || "#FFFFFF", textShadow: ow > 0 ? "none" : shadow } }, text));
-  } else {
-    const w = layer.width * frame.w;
-    const src = imageHost + encodeURIComponent(layer.file || "") + "?r=" + revision;
-    body = broken
-      ? h("div", { style: { width: w + "px", height: w * 0.6 + "px", border: "2px dashed #fff", background: "rgba(0,0,0,0.4)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "13px", textAlign: "center" } }, "Missing image\n" + layer.file)
-      : h("img", { src, onError: () => setBroken(true), style: { width: w + "px", display: "block" } });
-  }
-
-  return h("div", {
-    style: { position: "absolute", left: ax + "px", top: ay + "px", transform: `rotate(${layer.rotation || 0}deg)`, transformOrigin: "0 0" },
-  },
-  h("div", {
-    "data-pmo-keep": "1",
-    onMouseDown: onBodyDown,
-    style: { position: "absolute", left: 0, top: 0, transform: `translate(${shiftX}, -50%)`, pointerEvents: interactive ? "auto" : "none", cursor: interactive ? "move" : "default" },
-  },
-  body,
-  selected && interactive ? h("div", { style: { position: "absolute", left: "-4px", top: "-4px", right: "-4px", bottom: "-4px", border: `2px solid ${C.accent}`, pointerEvents: "none" } }) : null,
-  selected && interactive ? h(Handle, { style: { right: "-10px", bottom: "-10px" }, onMouseDown: onResizeDown }) : null,
-  selected && interactive ? h("div", { style: { position: "absolute", left: "50%", top: "-34px", width: "2px", height: "28px", background: C.accent, pointerEvents: "none" } }) : null,
-  selected && interactive ? h(Handle, { round: true, style: { left: "calc(50% - 6px)", top: "-46px" }, onMouseDown: onRotateDown }) : null),
-  selected && interactive ? h("div", { style: { position: "absolute", left: "-6px", top: "-6px", width: "12px", height: "12px", borderRadius: "50%", background: "#FFD23F", border: `2px solid ${C.accentDark}`, pointerEvents: "none" } }) : null);
+      const key = box ? `${box.left},${box.top},${box.right},${box.bottom}` : "none";
+      if (key !== prevKey) {
+        prevKey = key;
+        setState((old) => ({ box, last: box || old.last }));
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return state;
 }
 
-function Guides({ guides, frame }) {
-  const W = frame.w, H = frame.h;
-  const bar = (key, x, y, w, hh, colour) => h("div", {
-    key, style: { position: "absolute", left: Math.round(x) + "px", top: Math.round(y) + "px", width: Math.max(1, Math.round(w)) + "px", height: Math.max(1, Math.round(hh)) + "px", background: colour },
-  });
-  const white = "rgba(255,255,255,0.75)", yellow = "rgba(255,210,63,0.85)", green = "rgba(123,216,143,0.9)";
-  const out = [];
-  if (guides.thirds) {
-    out.push(bar("v1", W / 3 - 1, 0, 2, H, white), bar("v2", (2 * W) / 3 - 1, 0, 2, H, white));
-    out.push(bar("h1", 0, H / 3 - 1, W, 2, white), bar("h2", 0, (2 * H) / 3 - 1, W, 2, white));
-  }
-  if (guides.centre) {
-    out.push(bar("cv", W / 2 - 1, 0, 2, H, yellow), bar("ch", 0, H / 2 - 1, W, 2, yellow));
-  }
-  if (guides.safe_margin) {
-    const p = (guides.safe_margin_pct == null ? 5 : guides.safe_margin_pct) / 100;
-    const mx = W * p, my = H * p;
-    out.push(bar("s1", mx, my, W - 2 * mx, 2, green), bar("s2", mx, H - my - 2, W - 2 * mx, 2, green));
-    out.push(bar("s3", mx, my, 2, H - 2 * my, green), bar("s4", W - mx - 2, my, 2, H - 2 * my, green));
-  }
-  if (guides.timestamp_zone) {
-    // 12% × 12% bottom-right: covers YouTube's duration badge on desktop and phones.
-    const zw = W * 0.12, zh = H * 0.12;
-    out.push(h("div", {
-      key: "ts",
-      style: { position: "absolute", left: W - zw + "px", top: H - zh + "px", width: zw + "px", height: zh + "px", background: "rgba(255,80,80,0.30)", border: "2px solid rgba(255,255,255,0.85)", boxSizing: "border-box" },
-    },
-    h("div", { style: { position: "absolute", right: "8%", bottom: "18%", background: "rgba(0,0,0,0.8)", color: "#fff", fontSize: Math.max(10, H * 0.035) + "px", padding: "2px 6px", borderRadius: "4px" } }, "16:07")));
-  }
-  return h(React.Fragment, null, out);
-}
-
-function Overlay({ server, finalPose }) {
-  const s = useStore();
+function useWindowSize() {
   const [size, setSize] = React.useState({ w: window.innerWidth, h: window.innerHeight });
-  const frameEl = React.useRef(null);
   React.useEffect(() => {
     const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  return size;
+}
 
+// ---------------------------------------------------------------- small pieces
+
+function Tip({ tip, children }) {
+  return ui.Tooltip && tip ? h(ui.Tooltip, { tooltip: tip }, children) : children;
+}
+
+/** A white icon from the game's Media folder, drawn as a mask like the game's tinted icons. */
+function MaskIcon({ src, size = "24rem", opacity = 1 }) {
+  return h("div", {
+    style: {
+      width: size, height: size, flex: "0 0 auto", opacity, backgroundColor: "#FFFFFF",
+      maskImage: `url(${src})`, maskSize: "100%", maskRepeat: "no-repeat", maskPosition: "center",
+    },
+  });
+}
+
+/** Mod icon: viewfinder corners with a faint thirds grid. Drawn with bars (no SVG needed). */
+function FrameIcon({ size = 22, colour = "#FFFFFF", opacity = 1 }) {
+  const u = (n) => n + "rem";
+  const t = Math.max(2, Math.round(size / 10)); // stroke
+  const arm = Math.round(size * 0.32);
+  const bar = (key, left, top, w, hh, a = 1) => h("div", { key, style: { position: "absolute", left: u(left), top: u(top), width: u(w), height: u(hh), backgroundColor: colour, opacity: a } });
+  const e = size - t;
+  const third = (n) => Math.round((size * n) / 3);
+  return h("div", { style: { position: "relative", width: u(size), height: u(size), flex: "0 0 auto", opacity } },
+    bar("tl1", 0, 0, arm, t), bar("tl2", 0, 0, t, arm),
+    bar("tr1", size - arm, 0, arm, t), bar("tr2", e, 0, t, arm),
+    bar("bl1", 0, e, arm, t), bar("bl2", 0, size - arm, t, arm),
+    bar("br1", size - arm, e, arm, t), bar("br2", e, size - arm, t, arm),
+    bar("v1", third(1), t + 1, 1, size - 2 * t - 2, 0.45), bar("v2", third(2), t + 1, 1, size - 2 * t - 2, 0.45),
+    bar("h1", t + 1, third(1), size - 2 * t - 2, 1, 0.45), bar("h2", t + 1, third(2), size - 2 * t - 2, 1, 0.45));
+}
+
+/** Six dots: the drag handle. */
+function Grip() {
+  const dot = (key, l, t) => h("div", { key, style: { position: "absolute", left: l + "rem", top: t + "rem", width: "4rem", height: "4rem", borderRadius: "2rem", backgroundColor: "rgba(255,255,255,0.6)" } });
+  return h("div", { style: { position: "relative", width: "12rem", height: "20rem", flex: "0 0 12rem", marginRight: "6rem" } },
+    dot("a", 0, 0), dot("b", 8, 0), dot("c", 0, 8), dot("d", 8, 8), dot("e", 0, 16), dot("f", 8, 16));
+}
+
+/** 40 × 40 square button in the game's tab-button style (selected = the game's blue). */
+function SquareButton({ selected, disabled, tip, onClick, children, style }) {
+  return h(Tip, { tip },
+    h("button", {
+      className: cx(cls.photo.tabButton, selected && "selected"),
+      disabled, onClick: disabled ? undefined : onClick,
+      style: {
+        width: "40rem", height: "40rem", flex: "0 0 40rem", padding: 0, margin: 0, borderRadius: "3rem",
+        display: "flex", alignItems: "center", justifyContent: "center", opacity: disabled ? 0.5 : 1, ...style,
+      },
+    }, children));
+}
+
+function Checkbox({ checked, onToggle }) {
+  const plain = h("div", {
+    onClick: onToggle,
+    style: { width: "20rem", height: "20rem", border: "2rem solid rgba(255,255,255,0.75)", backgroundColor: checked ? "#1E8BE0" : "rgba(0,0,0,0.5)", borderRadius: "2rem", marginLeft: "6rem" },
+  });
+  if (!GameCheckbox || !cls.toggle) return plain;
+  return h(Safe, { fallback: plain },
+    h("div", { className: cls.toggle.toggleField }, h(GameCheckbox, { checked: !!checked, theme: cls.toggle, onChange: () => onToggle() })));
+}
+
+function GuideDropdown({ value, onChange }) {
+  const current = GUIDE_TYPES.find((g) => g.value === value) || GUIDE_TYPES[0];
+  const plain = h("div", {
+    style: { minWidth: "110rem", padding: "2rem 8rem", border: "2rem solid rgba(255,255,255,0.6)", backgroundColor: "rgba(0,0,0,0.35)", color: "#FFFFFF", fontSize: "13rem" },
+  }, current.label);
+  if (!GameDropdown || !GameDropdownItem || !GameDropdownToggle || !cls.dropdownTheme) return plain;
+  return h(Safe, { fallback: plain },
+    h("div", { className: cls.dropdownField.container, style: { width: "auto" } },
+      h(GameDropdown, {
+        theme: cls.dropdownTheme,
+        content: GUIDE_TYPES.map((g) => h(GameDropdownItem, { key: g.value, value: g.value, selected: g.value === current.value, onChange: () => onChange(g.value) }, g.label)),
+      }, h(GameDropdownToggle, { className: cls.dropdownField.dropdown, style: { minWidth: "110rem" } }, current.label))));
+}
+
+function OpacitySlider({ value, onChange }) {
+  const pct = Math.round(value * 100);
+  const label = h("div", { style: { width: "38rem", textAlign: "right", fontSize: "12rem", opacity: 0.8 } }, pct + "%");
+  const step = (d) => onChange(clamp(pct + d, 0, 100) / 100);
+  const plain = h("div", { style: { display: "flex", alignItems: "center" } },
+    h("button", { onClick: () => step(-10), style: { width: "22rem", height: "22rem" } }, "−"),
+    h("button", { onClick: () => step(10), style: { width: "22rem", height: "22rem", marginLeft: "4rem" } }, "+"));
+  const slider = GameSlider
+    ? h(Safe, { fallback: plain }, h(GameSlider, { value: pct, start: 0, end: 100, onChange: (v) => onChange(clamp(Math.round(v), 0, 100) / 100), style: { width: "110rem" } }))
+    : plain;
+  return h("div", { style: { display: "flex", alignItems: "center" } }, slider, label);
+}
+
+/** The tiny copy of YouTube's duration badge at the right of the Video timestamp row. */
+function TinyTimestamp() {
+  return h("div", { style: { backgroundColor: TIMESTAMP_RED, color: "#FFFFFF", fontWeight: "bold", fontSize: "10rem", lineHeight: "14rem", padding: "1rem 4rem", borderRadius: "4rem" } }, "00:00");
+}
+
+/** One row in the game's photo mode style: [checkbox] TITLE ......... [control]. */
+function Row({ checked, onToggle, label, group, children }) {
+  return h("div", { className: cx(cls.row.container, cls.row.active, group && cls.row.group), style: { paddingRight: "0" } },
+    h("div", { className: cls.row.children, style: { flexWrap: "nowrap" } },
+      onToggle ? h("div", { className: cls.row.beforeTitleGroup }, h(Checkbox, { checked, onToggle })) : null,
+      h("div", { className: cx(cls.row.title, group && cls.row.groupTitle), style: { whiteSpace: "nowrap" } }, label),
+      children ? h("div", { style: { display: "flex", alignItems: "center", marginLeft: "auto" } }, children) : null));
+}
+
+// ---------------------------------------------------------------- panel
+
+function Header() {
+  return h("div", { className: cls.photoTheme.header || cls.panelTheme.header },
+    h("div", {
+      className: cls.photoTheme.title || cls.panelTheme.title,
+      style: { justifyContent: "center", paddingLeft: "14rem", paddingRight: "14rem", marginTop: "10rem", marginBottom: "10rem" },
+    },
+      h(FrameIcon, { size: 20, colour: "currentColor" }),
+      h("div", { style: { marginLeft: "10rem" } }, "Photo Mode Overlay")));
+}
+
+function FormatTabs() {
+  const s = useStore();
+  return h("div", { style: { display: "flex", flexDirection: "row", padding: "10rem 0 4rem 0" } },
+    FORMATS.map((f, i) => h("button", {
+      key: f.key,
+      className: cx(cls.photo.tabButton, s.format === f.key && "selected"),
+      onClick: () => setFormat(f.key),
+      style: {
+        flex: "1 1 0", width: "auto", height: "32rem", marginLeft: i === 0 ? 0 : "6rem", borderRadius: "3rem",
+        color: "#FFFFFF", fontSize: "12rem", fontWeight: "bold", textTransform: "uppercase", whiteSpace: "nowrap",
+      },
+    }, f.tab)));
+}
+
+function NameRow() {
+  const s = useStore();
+  return h(Row, { label: "Name" },
+    h("input", {
+      value: s.mapName,
+      placeholder: "Optional: map, asset or video",
+      onChange: (e) => store.set({ mapName: e.target.value }),
+      style: {
+        width: "250rem", height: "28rem", padding: "0 8rem", fontSize: "13rem", color: "#FFFFFF",
+        backgroundColor: "rgba(0,0,0,0.35)", border: "2rem solid rgba(255,255,255,0.6)", borderRadius: "0",
+      },
+    }));
+}
+
+function OverlayRows() {
+  const s = useStore();
+  const o = s.overlays;
+  const flip = (key) => () => setOverlay(key, !o[key]);
+  const rows = OVERLAY_ROWS.filter((r) => r.formats.includes(s.format));
+  return h(React.Fragment, null,
+    h(Row, { label: "Overlays", group: true }),
+    rows.map((r) => {
+      let control = null;
+      if (r.key === "guidesOn") control = h(GuideDropdown, { value: o.guides, onChange: (v) => setOverlay("guides", v) });
+      else if (r.key === "crop_tint") control = h(OpacitySlider, { value: o.crop_tint_opacity, onChange: (v) => setOverlay("crop_tint_opacity", v) });
+      else if (r.key === "timestamp_zone") control = h(TinyTimestamp, null);
+      return h(Row, { key: r.key, label: r.label, checked: !!o[r.key], onToggle: flip(r.key) }, control);
+    }));
+}
+
+/** The bottom row: identical in the open panel and on its own as the pill. */
+function BottomRow({ server }) {
+  const s = useStore();
+  const fmt = FORMATS.find((f) => f.key === s.format) || FORMATS[2];
+  const busy = !!server.busy;
+  return h("div", { style: { display: "flex", flexDirection: "row", alignItems: "center", padding: "6rem 8rem" } },
+    h(Grip, null),
+    h(SquareButton, { tip: "Take picture" + (s.hotkeysInGame ? "" : " (Ctrl+Shift+S)"), disabled: busy, onClick: capture },
+      h(MaskIcon, { src: "Media/PhotoMode/TakePicture.svg", size: "24rem" })),
+    h(Tip, { tip: "Format: click to change" },
+      h("button", {
+        className: cls.photo.tabButton,
+        onClick: cycleFormat,
+        style: {
+          flex: "1 1 auto", width: "auto", height: "40rem", margin: "0 0 0 6rem", padding: "0 10rem", borderRadius: "3rem",
+          display: "flex", alignItems: "center", justifyContent: "space-between",
+          color: "#FFFFFF", fontSize: "13rem", fontWeight: "bold", textTransform: "uppercase", whiteSpace: "nowrap",
+        },
+      }, h("div", null, busy ? "Capturing…" : fmt.label), h(MaskIcon, { src: "Media/Glyphs/ArrowCircular.svg", size: "16rem", opacity: 0.8 }))),
+    h(SquareButton, {
+      tip: s.overlaysOn ? "Overlays on: click to hide them" : "Overlays off: click to show them",
+      selected: s.overlaysOn,
+      style: { marginLeft: "6rem" },
+      onClick: () => { store.set({ overlaysOn: !s.overlaysOn }); scheduleUiSave(); },
+    }, h(FrameIcon, { size: 22, opacity: s.overlaysOn ? 1 : 0.4 })),
+    h(SquareButton, {
+      tip: s.collapsed ? "Open the panel" : "Shrink to the pill",
+      style: { marginLeft: "6rem" },
+      onClick: () => { store.set({ collapsed: !s.collapsed }); scheduleUiSave(); },
+    }, h(MaskIcon, { src: s.collapsed ? "Media/Glyphs/ThickStrokeArrowUp.svg" : "Media/Glyphs/ThickStrokeArrowDown.svg", size: "16rem" })));
+}
+
+// The message last shown; set to the current one when the mod first connects, so an old
+// message isn't replayed each time photo mode opens.
+let shownMessageId;
+
+/** Messages from the mod (saved, errors), shown for a few seconds just above the panel. */
+function useToast(server) {
+  const [toast, setToast] = React.useState(null);
+  React.useEffect(() => {
+    // The panel is unmounted while the picture is taken, so "already shown" lives outside it.
+    if (server.messageId === undefined || server.messageId === shownMessageId) return undefined;
+    shownMessageId = server.messageId;
+    if (!server.message) return undefined;
+    const error = server.messageKind === "error";
+    setToast({ text: server.message, error });
+    const t = setTimeout(() => setToast(null), error ? 10000 : 5000);
+    return () => clearTimeout(t);
+  }, [server.messageId]);
+  return toast;
+}
+
+function Toast({ text, error }) {
+  return h("div", {
+    style: {
+      marginBottom: "6rem", padding: "6rem 10rem", borderRadius: "4rem", fontSize: "12rem", color: "#FFFFFF",
+      backgroundColor: error ? "rgba(160,30,30,0.92)" : "rgba(20,28,38,0.92)", wordBreak: "break-all",
+    },
+  }, text);
+}
+
+function Panel({ server }) {
+  const s = useStore();
+  const win = useWindowSize();
+  const { box, last } = useGamePanelBox();
+  const toast = useToast(server);
+  const [waited, setWaited] = React.useState(false);
+  React.useEffect(() => { const t = setTimeout(() => setWaited(true), 3000); return () => clearTimeout(t); }, []);
+
+  // Docked on top of the game's panel: same left edge and width, a small gap, opening upward.
+  // If the game's panel isn't showing, drop to where its bottom-right corner was.
+  const gap = Math.round(win.h * 0.009) + 2;
+  let left, bottom, width;
+  if (box) {
+    left = box.left; width = box.width; bottom = win.h - box.top + gap;
+  } else {
+    const l = last || { right: win.w - 10, bottom: win.h - 10, width: Math.round((win.w * 400) / 1920) };
+    width = l.width; left = l.right - width; bottom = win.h - l.bottom;
+  }
+  // Never cover the game's top-right buttons: leave the top strip free.
+  const maxHeight = Math.max(80, win.h - bottom - Math.round(win.h * 0.06));
+
+  let notice = null;
+  if (server.version === undefined && waited) notice = { text: "Not connected to the mod's DLL: PhotoModeOverlay.dll isn't running. Look in Logs\\Modding.log.", error: true };
+  else if (server.setupNeeded) notice = { text: "Folders aren't set: " + (server.setupProblem || "locations.json is missing.") + " Fix them in Options → Photo Mode Overlay.", error: true };
+
+  return h("div", {
+    className: cx(cls.panel.panel),
+    onMouseDown: (e) => e.stopPropagation(),
+    style: {
+      position: "absolute", left: left + "px", bottom: bottom + "px", width: width + "px", maxHeight: maxHeight + "px",
+      display: "flex", flexDirection: "column", pointerEvents: "auto",
+    },
+  },
+  notice ? h(Toast, notice) : toast ? h(Toast, toast) : null,
+  s.collapsed ? null : h(Header, null),
+  h("div", { className: cls.panelTheme.content, style: { display: "flex", flexDirection: "column", minHeight: 0, flex: "0 1 auto" } },
+    s.collapsed ? null : h("div", { style: { flex: "0 1 auto", minHeight: 0, overflowY: "auto", padding: "0 10rem 8rem 10rem" } },
+      h(FormatTabs, null),
+      h(NameRow, null),
+      h(OverlayRows, null)),
+    h("div", { style: { borderTop: s.collapsed ? "none" : "1rem solid #4c5766" } }, h(BottomRow, { server }))));
+}
+
+// ---------------------------------------------------------------- overlays (drawn in full in piece 5)
+
+function Overlays() {
+  const s = useStore();
+  const size = useWindowSize();
+  const o = s.overlays;
   const frame = frameRect(size.w, size.h);
-  const interactive = s.open && !finalPose;
-  const shade = { position: "absolute", background: "rgba(0,0,0,0.55)" };
-
+  const W = frame.w, H = frame.h;
+  const bar = (key, x, y, w, hh, colour) => h("div", {
+    key, style: { position: "absolute", left: Math.round(x) + "px", top: Math.round(y) + "px", width: Math.max(1, Math.round(w)) + "px", height: Math.max(1, Math.round(hh)) + "px", backgroundColor: colour },
+  });
+  const white = "rgba(255,255,255,0.75)", green = "rgba(123,216,143,0.9)";
+  const out = [];
+  if (s.overlaysOn) {
+    if (o.guidesOn && o.guides === "thirds") {
+      out.push(bar("v1", W / 3 - 1, 0, 2, H, white), bar("v2", (2 * W) / 3 - 1, 0, 2, H, white));
+      out.push(bar("h1", 0, H / 3 - 1, W, 2, white), bar("h2", 0, (2 * H) / 3 - 1, W, 2, white));
+    }
+    if (o.margins) {
+      const p = o.margin_pct / 100, mx = W * p, my = H * p;
+      out.push(bar("m1", mx, my, W - 2 * mx, 2, green), bar("m2", mx, H - my - 2, W - 2 * mx, 2, green));
+      out.push(bar("m3", mx, my, 2, H - 2 * my, green), bar("m4", W - mx - 2, my, 2, H - 2 * my, green));
+    }
+    if (s.format === "youtube" && o.timestamp_zone) {
+      const zw = W * 0.12, zh = H * 0.12;
+      out.push(h("div", {
+        key: "ts",
+        style: {
+          position: "absolute", left: W - zw + "px", top: H - zh + "px", width: zw + "px", height: zh + "px",
+          backgroundColor: TIMESTAMP_RED, borderRadius: zh * 0.22 + "px", color: "#FFFFFF", fontWeight: "bold",
+          fontSize: zh * 0.42 + "px", display: "flex", alignItems: "center", justifyContent: "center",
+        },
+      }, "00:00"));
+    }
+  }
+  const shade = { position: "absolute", backgroundColor: "rgba(0,0,0,0.55)" };
   return h("div", { style: { position: "absolute", left: 0, top: 0, width: size.w + "px", height: size.h + "px", pointerEvents: "none", overflow: "hidden" } },
     frame.x > 0 ? h("div", { style: { ...shade, left: 0, top: 0, bottom: 0, width: frame.x + "px" } }) : null,
     frame.x > 0 ? h("div", { style: { ...shade, right: 0, top: 0, bottom: 0, width: frame.x + "px" } }) : null,
     frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, top: 0, height: frame.y + "px" } }) : null,
     frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, bottom: 0, height: frame.y + "px" } }) : null,
-    h("div", {
-      ref: frameEl,
-      onMouseDown: (e) => { if (interactive && e.target === frameEl.current && store.s.selected !== -1) store.set({ selected: -1 }); },
-      style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px", overflow: "hidden", pointerEvents: "none" },
-    },
-    s.layout.layers.map((layer, i) => h(LayerView, {
-      key: layer.id || i, layer, index: i, frame, frameEl, selected: s.selected === i, interactive,
-      imageHost: server.imageHost || "", revision: server.revision || 0, mapName: s.mapName,
-    })),
-    // Guides last, so they sit above images and text.
-    s.showGuides && !finalPose ? h(Guides, { guides: s.layout.guides || DEFAULT_GUIDES, frame }) : null));
-}
-
-// ---------------------------------------------------------------- panel
-
-function FolderBrowser({ server, onPick, onCancel }) {
-  const b = server.browse;
-  const [newName, setNewName] = React.useState("");
-  if (!b) return h("div", { style: st.small }, "Loading…");
-  const go = (path) => api.trigger(G, "browse", path);
-  const rowStyle = { padding: "5rem 8rem", cursor: "pointer", fontSize: "13rem", borderRadius: "3rem" };
-  const atPlaces = !b.path;
-  return h("div", { style: { background: C.field, border: `1rem solid ${C.line}`, borderRadius: "4rem", padding: "8rem", marginBottom: "8rem" } },
-    h("div", { style: { ...st.row } },
-      h(Btn, { disabled: atPlaces, onClick: () => go(b.parent || "") }, "↑ Up"),
-      h(Btn, { onClick: () => go("") }, "Places"),
-      h("div", { style: { ...st.small, flex: 1, overflow: "hidden", whiteSpace: "nowrap" } }, atPlaces ? "Choose a starting place" : b.path)),
-    b.error ? h("div", { style: { color: C.bad, fontSize: "12rem", marginBottom: "6rem" } }, b.error) : null,
-    h("div", { style: { maxHeight: "260rem", overflowY: "auto", marginBottom: "6rem" } },
-      (atPlaces ? b.places || [] : b.dirs || []).map((d) => h("div", { key: d.path, onClick: () => go(d.path), style: rowStyle }, d.name + "  ›")),
-      !atPlaces && (b.dirs || []).length === 0 ? h("div", { style: st.small }, "No folders inside.") : null),
-    !atPlaces ? h("div", { style: st.row },
-      h("input", { style: st.input, placeholder: "New folder name", value: newName, onChange: (e) => setNewName(e.target.value) }),
-      h(Btn, { style: { marginLeft: "4rem" }, onClick: () => { if (newName.trim()) { api.trigger(G, "createFolder", JSON.stringify({ parent: b.path, name: newName.trim() })); setNewName(""); } } }, "Create")) : null,
-    h("div", { style: st.row },
-      h(Btn, { onClick: onCancel }, "Cancel"),
-      h(Btn, { disabled: atPlaces, style: { background: atPlaces ? "#2A3542" : C.accent, color: atPlaces ? C.dim : C.accentDark, fontWeight: "bold" }, onClick: () => { if (!atPlaces) onPick(b.path); } }, "Use this folder")));
-}
-
-function SetupView({ server, editing }) {
-  const [shots, setShots] = React.useState(server.screenshotsDir || server.defaultScreenshotsDir || "");
-  const [data, setData] = React.useState(server.dataDir || server.defaultDataDir || "");
-  const [browsing, setBrowsing] = React.useState(null); // "shots" | "data" | null
-  const [saving, setSaving] = React.useState(false);
-  const startBrowse = (which) => {
-    setBrowsing(which);
-    api.trigger(G, "browse", which === "shots" ? shots : data);
-  };
-  const stopBrowse = () => { setBrowsing(null); api.trigger(G, "browse", "::close"); };
-  // Esc closes the browser first, then this screen (see onKeyDown).
-  React.useEffect(() => {
-    store.escHandler = () => {
-      if (browsing) { stopBrowse(); return true; }
-      if (editing) { store.set({ editFolders: false }); return true; }
-      return false;
-    };
-    return () => { store.escHandler = null; };
-  });
-  const back = editing ? h(Btn, { onClick: () => store.set({ editFolders: false }), style: { marginRight: "8rem" } }, "← Back") : null;
-  const failed = saving && server.messageKind === "error";
-  return h("div", null,
-    h("div", { style: { display: "flex", alignItems: "center", marginBottom: "6rem" } },
-      back, h("div", { style: { fontSize: "16rem", fontWeight: "bold" } }, editing ? "Change folders" : "Set up Photo Mode Overlay")),
-    h("div", { style: { ...st.small, marginBottom: "10rem" } }, "Choose where captures, presets and images are kept. ModShot uses the same folders." + (editing ? " Esc goes back." : "")),
-    server.setupProblem ? h("div", { style: { color: C.bad, fontSize: "12rem", marginBottom: "8rem" } }, server.setupProblem) : null,
-    h("div", { style: st.small }, "Screenshots folder"),
-    h("div", { style: st.row },
-      h("input", { style: st.input, value: shots, onChange: (e) => setShots(e.target.value) }),
-      h(Btn, { style: { marginLeft: "4rem", marginRight: 0 }, onClick: () => startBrowse("shots") }, "Browse…")),
-    browsing === "shots" ? h(FolderBrowser, { server, onCancel: stopBrowse, onPick: (p) => { setShots(p); stopBrowse(); } }) : null,
-    h("div", { style: st.small }, "Data folder (Presets and Images)"),
-    h("div", { style: st.row },
-      h("input", { style: st.input, value: data, onChange: (e) => setData(e.target.value) }),
-      h(Btn, { style: { marginLeft: "4rem", marginRight: 0 }, onClick: () => startBrowse("data") }, "Browse…")),
-    browsing === "data" ? h(FolderBrowser, { server, onCancel: stopBrowse, onPick: (p) => { setData(p); stopBrowse(); } }) : null,
-    failed ? h("div", { style: { color: C.bad, fontSize: "12rem", margin: "6rem 0" } }, server.message) : null,
-    h("div", { style: { ...st.row, marginTop: "8rem" } },
-      h(Btn, { onClick: () => { setShots(server.defaultScreenshotsDir); setData(server.defaultDataDir); } }, "Use defaults"),
-      h(Btn, {
-        style: { background: C.accent, color: C.accentDark, fontWeight: "bold" },
-        onClick: () => { setSaving(true); api.trigger(G, "saveSetup", JSON.stringify({ screenshotsDir: shots, dataDir: data })); },
-      }, "Save")));
-}
-
-function FontPicker({ layer, onPick, fonts }) {
-  const [q, setQ] = React.useState("");
-  const [open, setOpen] = React.useState(false);
-  const matches = React.useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return (fonts || []).filter((f) => !t || f.toLowerCase().includes(t)).slice(0, 8);
-  }, [q, fonts]);
-  return h("div", { style: { flex: 1, minWidth: 0 } },
-    h("div", { style: { display: "flex" } },
-      h("input", {
-        style: st.input, placeholder: "Font", value: open ? q : faceOf(layer),
-        onFocus: () => { setQ(""); setOpen(true); },
-        onChange: (e) => setQ(e.target.value),
-      }),
-      open ? h(Btn, { style: { marginLeft: "4rem" }, onClick: () => setOpen(false) }, "Done") : null),
-    open ? h("div", { style: { marginTop: "4rem", background: C.field, border: `1rem solid ${C.line}`, borderRadius: "4rem" } },
-      q.trim() ? h("div", { onClick: () => { onPick(q.trim()); setOpen(false); }, style: { padding: "5rem 8rem", cursor: "pointer", color: C.accent, fontSize: "13rem" } }, `Use "${q.trim()}"`) : null,
-      matches.map((f) => h("div", { key: f, onClick: () => { onPick(f); setOpen(false); }, style: { padding: "5rem 8rem", cursor: "pointer", fontSize: "13rem" } }, f))) : null,
-    h("div", { style: { ...st.small, marginTop: "3rem" } }, "Shown in a stand-in font here; ModShot uses the real one."));
-}
-
-function TextProps({ layer, index, fonts }) {
-  const set = (fn) => updateLayer(index, (l) => { fn(l); return l; });
-  const o = layer.outline || { enabled: false, color: "#000000", width: 0.006 };
-  const sh = layer.shadow || { enabled: false, color: "#000000", opacity: 0.6, offset_x: 0.004, offset_y: 0.006, blur: 0.008 };
-  return h("div", null,
-    h("div", { style: st.row },
-      h("span", { style: st.label }, "Text"),
-      h("textarea", {
-        style: { ...st.input, height: "48rem", paddingTop: "4rem", opacity: layer.follow_name ? 0.5 : 1 },
-        value: layer.follow_name ? (store.s.mapName || "") : (layer.text || ""),
-        placeholder: "Your text here",
-        disabled: !!layer.follow_name,
-        onChange: (e) => set((l) => { l.text = e.target.value; }),
-      })),
-    h("div", { style: { ...st.row, paddingLeft: "72rem" } },
-      h(Toggle, { on: !!layer.follow_name, onClick: () => set((l) => { if (!l.follow_name && !l.text) l.text = ""; l.follow_name = !l.follow_name; }) }, "Use capture name"),
-      layer.follow_name ? h("span", { style: { ...st.small, marginLeft: "4rem" } }, "Edit the Name field") : null),
-    h("div", { style: st.row }, h("span", { style: st.label }, "Font"),
-      h(FontPicker, { layer, fonts, onPick: (face) => set((l) => { const f = splitFace(face); l.font_family = f.family; l.font_style = f.style; }) })),
-    h("div", { style: st.row }, h("span", { style: st.label }, "Size"),
-      h(Stepper, { value: layer.size, step: 0.005, min: 0.01, max: 1, format: (v) => (v * 100).toFixed(1) + "%", onChange: (v) => set((l) => { l.size = v; }) }),
-      h("span", { style: { ...st.small, marginLeft: "6rem" } }, "of height")),
-    h("div", { style: st.row }, h("span", { style: st.label }, "Colour"), h(ColourPicker, { value: layer.color, onChange: (c) => set((l) => { l.color = c; }) })),
-    h("div", { style: st.row }, h("span", { style: st.label }, "Align"),
-      ["left", "center", "right"].map((a) => h(Btn, { key: a, on: layer.align === a, onClick: () => set((l) => { l.align = a; }) }, a === "center" ? "Centre" : a[0].toUpperCase() + a.slice(1))),
-      h("span", { style: { ...st.small, marginLeft: "4rem" } }, "Anchor follows")),
-    h(RotationRow, { layer, index }),
-    h("div", { style: st.row }, h("span", { style: st.label }, "Outline"),
-      h(Toggle, { on: o.enabled, onClick: () => set((l) => { l.outline = { ...o, enabled: !o.enabled }; }) }, o.enabled ? "On" : "Off"),
-      o.enabled ? h(Stepper, { value: o.width, step: 0.001, min: 0.001, max: 0.05, width: "52rem", format: (v) => (v * 100).toFixed(1) + "%", onChange: (v) => set((l) => { l.outline = { ...o, width: v }; }) }) : null),
-    o.enabled ? h("div", { style: st.row }, h("span", { style: st.label }, ""), h(ColourPicker, { value: o.color, onChange: (c) => set((l) => { l.outline = { ...o, color: c }; }) })) : null,
-    h("div", { style: st.row }, h("span", { style: st.label }, "Shadow"),
-      h(Toggle, { on: sh.enabled, onClick: () => set((l) => { l.shadow = { ...sh, enabled: !sh.enabled }; }) }, sh.enabled ? "On" : "Off")));
-}
-
-function RotationRow({ layer, index }) {
-  const set = (v) => updateLayer(index, (l) => { l.rotation = normAngle(v); return l; });
-  const r = layer.rotation || 0;
-  return h("div", { style: st.row }, h("span", { style: st.label }, "Rotate"),
-    h(Btn, { onClick: () => set(r - 5) }, "−5°"),
-    h("div", { style: { width: "52rem", textAlign: "center" } }, r + "°"),
-    h(Btn, { onClick: () => set(r + 5) }, "+5°"),
-    h(Btn, { onClick: () => set(0) }, "0°"));
-}
-
-function ImageProps({ layer, index, server }) {
-  const set = (fn) => updateLayer(index, (l) => { fn(l); return l; });
-  const o = layer.outline || { enabled: false, color: "#FFFFFF", width: 0.006 };
-  const [picking, setPicking] = React.useState(false);
-  return h("div", null,
-    h("div", { style: st.row }, h("span", { style: st.label }, "Image"),
-      h("div", { style: { flex: 1, fontSize: "13rem", overflow: "hidden" } }, layer.file),
-      h(Btn, { onClick: () => setPicking(!picking) }, picking ? "Cancel" : "Change")),
-    picking ? h(ImagePicker, { server, onPick: (f) => { set((l) => { l.file = f; }); setPicking(false); } }) : null,
-    h("div", { style: st.row }, h("span", { style: st.label }, "Width"),
-      h(Stepper, { value: layer.width, step: 0.01, min: 0.02, max: 1, format: (v) => Math.round(v * 100) + "%", onChange: (v) => set((l) => { l.width = v; }) }),
-      h("span", { style: { ...st.small, marginLeft: "6rem" } }, "of width")),
-    h(RotationRow, { layer, index }),
-    h("div", { style: st.row }, h("span", { style: st.label }, "Outline"),
-      h(Toggle, { on: o.enabled, onClick: () => set((l) => { l.outline = { ...o, enabled: !o.enabled }; }) }, o.enabled ? "On" : "Off"),
-      o.enabled ? h(Stepper, { value: o.width, step: 0.001, min: 0.001, max: 0.05, width: "52rem", format: (v) => (v * 100).toFixed(1) + "%", onChange: (v) => set((l) => { l.outline = { ...o, width: v }; }) }) : null),
-    o.enabled ? h("div", { style: st.row }, h("span", { style: st.label }, ""), h(ColourPicker, { value: o.color, onChange: (c) => set((l) => { l.outline = { ...o, color: c }; }) })) : null,
-    h("div", { style: st.small }, "Image outlines are drawn by ModShot, not shown here."));
-}
-
-function ImagePicker({ server, onPick }) {
-  const images = server.images || [];
-  return h("div", { style: { background: C.field, border: `1rem solid ${C.line}`, borderRadius: "4rem", padding: "6rem", marginBottom: "6rem" } },
-    images.length === 0 ? h("div", { style: st.small }, "No images yet. Put PNG or JPG files in the Images folder, then press Refresh.") : null,
-    images.map((f) => h("div", { key: f, onClick: () => onPick(f), style: { padding: "4rem 6rem", cursor: "pointer", fontSize: "13rem" } }, f)),
-    h("div", { style: { ...st.row, marginTop: "6rem", marginBottom: 0 } },
-      h(Btn, { onClick: () => api.trigger(G, "openFolder", "images") }, "Open images folder"),
-      h(Btn, { onClick: () => api.trigger(G, "refresh") }, "Refresh")));
-}
-
-function PresetsSection({ server }) {
-  const s = useStore();
-  const [name, setName] = React.useState("");
-  const [confirmDelete, setConfirmDelete] = React.useState("");
-  const presets = server.presets || [];
-  const apply = (p) => {
-    const lay = clone(p);
-    store.set((st0) => ({
-      selected: -1,
-      layout: {
-        ...st0.layout, ...lay,
-        image: null, map_name: st0.mapName, preset: lay.preset || "",
-        guides: { ...DEFAULT_GUIDES, ...(lay.guides || {}) },
-        layers: (lay.layers || []).map((l, i) => ({ id: l.id || "p" + i, ...l })),
-      },
-    }));
-  };
-  return h("div", null,
-    h("div", { style: st.sec }, h("span", null, "Presets"),
-      h(Btn, { style: { height: "24rem", fontSize: "11rem" }, onClick: () => api.trigger(G, "openFolder", "presets") }, "Open folder")),
-    presets.length === 0 ? h("div", { style: { ...st.small, marginBottom: "6rem" } }, "No presets yet.") : null,
-    h("div", { style: { display: "flex", flexWrap: "wrap", marginBottom: "4rem" } },
-      presets.map((p) => h("div", { key: p.preset, style: { display: "flex", marginBottom: "4rem" } },
-        h(Btn, { on: s.layout.preset === p.preset, onClick: () => apply(p) }, p.preset),
-        h(Btn, {
-          title: "Delete preset",
-          style: { padding: "0 6rem", color: confirmDelete === p.preset ? C.bad : C.dim },
-          onClick: () => {
-            if (confirmDelete === p.preset) { api.trigger(G, "deletePreset", p.preset); setConfirmDelete(""); }
-            else setConfirmDelete(p.preset);
-          },
-        }, confirmDelete === p.preset ? "Delete?" : "×")))),
-    h("div", { style: st.row },
-      h("input", { style: st.input, placeholder: "New preset name", value: name, onChange: (e) => setName(e.target.value) }),
-      h(Btn, {
-        style: { marginLeft: "4rem" },
-        onClick: () => {
-          const n = name.trim() || s.layout.preset;
-          if (!n) return;
-          const lay = layoutForSave();
-          lay.preset = n;
-          api.trigger(G, "savePreset", JSON.stringify({ name: n, layout: lay }));
-          setLayout((l) => { l.preset = n; return l; });
-          setName("");
-        },
-      }, name.trim() ? "Save" : "Update")));
-}
-
-function LayersSection({ server }) {
-  const s = useStore();
-  const [picking, setPicking] = React.useState(false);
-  const move = (i, d) => setLayout((lay) => {
-    const j = i + d;
-    if (j < 0 || j >= lay.layers.length) return lay;
-    const t = lay.layers[i]; lay.layers[i] = lay.layers[j]; lay.layers[j] = t;
-    store.s.selected = j;
-    return lay;
-  });
-  // Shown front to back (top of the list = in front); stored back to front.
-  const order = s.layout.layers.map((l, i) => i).reverse();
-  return h("div", null,
-    h("div", { style: st.sec }, h("span", null, "Layers")),
-    order.length === 0 ? h("div", { style: { ...st.small, marginBottom: "6rem" } }, "Add text or an image to start.") : null,
-    order.map((i) => {
-      const l = s.layout.layers[i];
-      const label = l.type === "text" ? (l.follow_name ? `[Name] ${s.mapName}` : (l.text || "").split("\n")[0] || "(empty)") : l.file;
-      return h("div", {
-        key: l.id || i, onClick: () => store.set({ selected: i }),
-        style: { display: "flex", alignItems: "center", padding: "3rem 6rem", borderRadius: "4rem", cursor: "pointer", marginBottom: "2rem", background: s.selected === i ? C.sel : "transparent" },
-      },
-      h("span", { style: { width: "44rem", color: C.dim, fontSize: "11rem" } }, l.type === "text" ? "TEXT" : "IMAGE"),
-      h("span", { style: { flex: 1, overflow: "hidden", whiteSpace: "nowrap", fontSize: "13rem", opacity: l.visible === false ? 0.45 : 1 } }, label),
-      h(Btn, { title: "Bring forward", style: { padding: "0 6rem", height: "24rem" }, onClick: (e) => { e.stopPropagation(); move(i, 1); } }, "↑"),
-      h(Btn, { title: "Send back", style: { padding: "0 6rem", height: "24rem" }, onClick: (e) => { e.stopPropagation(); move(i, -1); } }, "↓"),
-      h(Btn, { title: "Show or hide", style: { padding: "0 6rem", height: "24rem" }, onClick: (e) => { e.stopPropagation(); updateLayer(i, (x) => { x.visible = x.visible === false; return x; }); } }, l.visible === false ? "Show" : "Hide"),
-      h(Btn, { title: "Remove", style: { padding: "0 6rem", height: "24rem" }, onClick: (e) => { e.stopPropagation(); setLayout((lay) => { lay.layers.splice(i, 1); return lay; }); store.set({ selected: -1 }); } }, "×"));
-    }),
-    h("div", { style: { ...st.row, marginTop: "4rem" } },
-      h(Btn, { onClick: () => { setLayout((lay) => { lay.layers.push(newTextLayer()); return lay; }); store.set({ selected: store.s.layout.layers.length - 1 }); } }, "+ Text"),
-      h(Btn, { onClick: () => setPicking(!picking) }, picking ? "Cancel" : "+ Image")),
-    picking ? h(ImagePicker, { server, onPick: (f) => { setLayout((lay) => { lay.layers.push(newImageLayer(f)); return lay; }); store.set({ selected: store.s.layout.layers.length - 1 }); setPicking(false); } }) : null);
-}
-
-function GuidesSection() {
-  const s = useStore();
-  const g = s.layout.guides || DEFAULT_GUIDES;
-  const flip = (k) => setLayout((lay) => { lay.guides = { ...DEFAULT_GUIDES, ...lay.guides, [k]: !g[k] }; return lay; });
-  return h("div", null,
-    h("div", { style: st.sec }, h("span", null, "Guides"), h("span", { style: { ...st.small, textTransform: "none", fontWeight: "normal" } }, s.showGuides ? "G hides" : "Hidden (G)")),
-    h("div", { style: { display: "flex", flexWrap: "wrap" } },
-      h(Toggle, { on: g.thirds, onClick: () => flip("thirds") }, "Thirds"),
-      h(Toggle, { on: g.centre, onClick: () => flip("centre") }, "Centre lines"),
-      h(Toggle, { on: g.timestamp_zone, onClick: () => flip("timestamp_zone") }, "Timestamp zone"),
-      h(Toggle, { on: g.safe_margin, onClick: () => flip("safe_margin") }, "Safe margin")),
-    g.safe_margin ? h("div", { style: st.row }, h("span", { style: st.label }, "Margin"),
-      h(Stepper, { value: g.safe_margin_pct == null ? 5 : g.safe_margin_pct, step: 1, min: 1, max: 20, format: (v) => v + "%", onChange: (v) => setLayout((lay) => { lay.guides = { ...g, safe_margin_pct: v }; return lay; }) })) : null,
-    h("div", { style: st.small }, "Guides are never in the saved image."));
-}
-
-function Panel({ server }) {
-  const s = useStore();
-  const nameRef = React.useRef(null);
-  const [shownMessageId, setShownMessageId] = React.useState(-1);
-
-  React.useEffect(() => {
-    if (server.messageKind === "foldersSaved" && server.messageId !== shownMessageId) store.set({ editFolders: false });
-    setShownMessageId(server.messageId);
-  }, [server.messageId]);
-
-  if (s.panelHidden) return null;
-  const connected = server.version !== undefined;
-
-  const onHeaderDown = (e) => {
-    if ((e.target.tagName || "").toLowerCase() === "button") return;
-    const panel = e.currentTarget.parentElement;
-    const r = panel.getBoundingClientRect();
-    const x0 = r.left, y0 = r.top;
-    startDrag(e, (ev, dx, dy) => store.set({
-      panelPos: { x: Math.round(clamp(x0 + dx, 0, window.innerWidth - 80)), y: Math.round(clamp(y0 + dy, 0, window.innerHeight - 40)) },
-    }), scheduleUiSave);
-  };
-  const header = h("div", {
-    onMouseDown: onHeaderDown,
-    onDoubleClick: () => { store.set({ panelPos: null }); scheduleUiSave(); },
-    title: "Drag to move · double-click to put back",
-    style: { display: "flex", alignItems: "center", marginBottom: "8rem", cursor: "move" },
-  },
-    h("div", { style: { color: C.dim, marginRight: "8rem", fontSize: "14rem", letterSpacing: "-2rem" } }, "::"),
-    h("div", { style: { flex: 1, fontWeight: "bold", fontSize: "15rem" } }, "Photo Mode Overlay"),
-    h(Btn, {
-      title: s.photoPanelHidden ? "Show the game's photo mode panel" : "Hide the game's photo mode panel (this panel keeps working)",
-      on: s.photoPanelHidden,
-      onClick: () => { if (!setPhotoPanelHidden(!s.photoPanelHidden)) console.log("[PhotoModeOverlay] Couldn't find the photo mode panel to hide."); },
-    }, s.photoPanelHidden ? "Show photo UI" : "Hide photo UI"),
-    h(Btn, { title: "Hide this panel (Ctrl+Shift+H)", onClick: () => store.set({ panelHidden: true }) }, "Hide"),
-    h(Btn, { title: "Close", onClick: () => { if (s.photoPanelHidden) setPhotoPanelHidden(false); store.set({ open: false }); } }, "×"));
-
-  // The header stays put; only the body scrolls, so the panel can always be dragged.
-  const scrollStyle = { flex: 1, minHeight: 0, overflowY: "auto", paddingRight: "4rem" };
-  const panelStyle = s.panelPos
-    ? { ...st.panel, right: "auto", left: s.panelPos.x + "px", top: s.panelPos.y + "px", maxHeight: `calc(100% - ${s.panelPos.y + 20}px)` }
-    : st.panel;
-
-  const notConnected = connected ? null : h("div", {
-    style: { background: "rgba(255,107,107,0.15)", border: `1rem solid ${C.bad}`, borderRadius: "4rem", padding: "8rem", marginBottom: "8rem", fontSize: "12rem", color: C.text },
-  }, "Not connected to the mod's DLL. The panel loaded, but the C# part of the mod isn't running, so folders, presets and capture can't work. Check that PhotoModeOverlay.dll is in the mod's folder and look in Logs\\Modding.log for errors.");
-
-  if (server.setupNeeded || s.editFolders) {
-    return h("div", { "data-pmo-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() }, header,
-      h("div", { style: scrollStyle }, notConnected, h(SetupView, { server, editing: !server.setupNeeded })));
-  }
-
-  const sel = s.selected >= 0 ? s.layout.layers[s.selected] : null;
-  const msgColour = server.messageKind === "error" ? C.bad : server.messageKind === "ok" ? C.ok : C.dim;
-
-  return h("div", { "data-pmo-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() },
-    header,
-    h("div", { style: scrollStyle },
-    notConnected,
-    h("div", { style: st.row },
-      h("span", { style: st.label }, "Format"),
-      FORMATS.map((f) => h(Btn, { key: f.key, on: s.format === f.key, onClick: () => { store.set({ format: f.key }); scheduleUiSave(); } }, f.label))),
-    h("div", { style: st.row },
-      h("span", { style: st.label }, "Name"),
-      h("input", {
-        ref: nameRef, placeholder: "Optional: map, asset or video", value: s.mapName,
-        style: st.input,
-        onChange: (e) => store.set({ mapName: e.target.value }),
-      })),
-    h("div", { style: { ...st.small, marginBottom: "6rem", paddingLeft: "72rem" } }, "Goes into the file name and any text set to “Use capture name”."),
-    h(PresetsSection, { server }),
-    h(LayersSection, { server }),
-    sel ? h("div", { style: { borderTop: `1rem solid ${C.line}`, paddingTop: "8rem", marginTop: "4rem" } },
-      h("div", { style: st.sec }, h("span", null, sel.type === "text" ? "Text" : "Image")),
-      sel.type === "text" ? h(TextProps, { layer: sel, index: s.selected, fonts: server.fonts }) : h(ImageProps, { layer: sel, index: s.selected, server })) : null,
-    h(GuidesSection, null),
-    h("div", { style: st.sec }, h("span", null, "Capture")),
-    h("div", { style: { ...st.small, marginBottom: "6rem" } },
-      "Saves the clean 16:9 shot and its layout file (Shot_…)."),
-    h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap" } },
-      h(Toggle, { on: s.maxDetail, onClick: () => { store.set({ maxDetail: !s.maxDetail }); scheduleUiSave(); } }, "Max detail (LODs off)"),
-      s.maxDetail ? h("span", { style: { ...st.small, margin: "0 4rem 4rem 4rem" } }, "wait") : null,
-      s.maxDetail ? h(Stepper, { value: s.waitSeconds, step: 1, min: 1, max: 15, width: "40rem", format: (v) => v + " s", onChange: (v) => { store.set({ waitSeconds: v }); scheduleUiSave(); } }) : null),
-    s.maxDetail ? h("div", { style: st.small }, "Raises detail, waits, captures, then puts detail back. Experimental.") : null,
-    server.setupProblem ? h("div", { style: { color: C.bad, fontSize: "12rem", marginTop: "6rem" } }, server.setupProblem) : null,
-    h("button", {
-      disabled: !!server.busy,
-      onClick: capture,
-      style: { width: "100%", height: "44rem", marginTop: "12rem", border: 0, borderRadius: "6rem", background: server.busy ? "#2A3542" : C.accent, color: server.busy ? C.dim : C.accentDark, fontSize: "15rem", fontWeight: "bold", cursor: "pointer" },
-    }, server.busy ? "Capturing…" : "Capture"),
-    server.message ? h("div", { style: { color: msgColour, fontSize: "12rem", marginTop: "6rem", wordBreak: "break-all" } }, server.message) : null,
-    h("div", { style: { ...st.small, marginTop: "8rem" } },
-      "Folders and hotkeys: Options → Photo Mode Overlay. " +
-      (server.hotkeysInGame ? "" : "Ctrl+Shift+S capture · H hide panel · G guides. ") +
-      "Arrows nudge (Shift ×10) · Shift while rotating = free"),
-    h("div", { style: { ...st.small, marginTop: "4rem", opacity: 0.7 } }, "Photo Mode Overlay " + (server.version || ""))));
+    h("div", { style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: W + "px", height: H + "px", overflow: "hidden" } }, out));
 }
 
 // ---------------------------------------------------------------- hotkeys
@@ -983,31 +676,20 @@ function isTyping() {
   return tag === "input" || tag === "textarea";
 }
 
+function toggleOverlays() {
+  store.set({ overlaysOn: !store.s.overlaysOn });
+  scheduleUiSave();
+}
+
 function onKeyDown(e) {
   const s = store.s;
-  if (!s.inPhotoMode || !s.open) return;
+  if (!s.photoActive || !s.open || s.hotkeysInGame) return;
+  // Fallback when the Options hotkeys couldn't be registered.
   const key = (e.key || "").toLowerCase();
-  if (key === "escape" && store.escHandler && store.escHandler()) { e.preventDefault(); e.stopPropagation(); return; }
-  if (!s.hotkeysInGame) {
-    // Fallback when the Options hotkeys couldn't be registered.
-    if (e.ctrlKey && e.shiftKey && key === "s") { e.preventDefault(); capture(); return; }
-    if (!isTyping() && !e.ctrlKey && !e.altKey) {
-      if (key === "h") { store.set({ panelHidden: !s.panelHidden }); return; }
-      if (key === "g") { store.set({ showGuides: !s.showGuides }); return; }
-    }
-  }
-  if (isTyping() || e.ctrlKey || e.altKey) return;
-  const dirs = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
-  if (dirs[key] && s.selected >= 0) {
-    e.preventDefault();
-    const f = frameRect(window.innerWidth, window.innerHeight);
-    const step = e.shiftKey ? 10 : 1;
-    updateLayer(s.selected, (l) => {
-      l.x = round(l.x + (dirs[key][0] * step) / f.w);
-      l.y = round(l.y + (dirs[key][1] * step) / f.h);
-      return l;
-    });
-  }
+  if (!(e.ctrlKey && e.shiftKey)) return;
+  if (key === "s") { e.preventDefault(); capture(); }
+  else if (key === "h") { e.preventDefault(); store.set({ panelHidden: !s.panelHidden }); }
+  else if (key === "g") { e.preventDefault(); toggleOverlays(); }
 }
 
 // ---------------------------------------------------------------- root + photo mode button
@@ -1016,29 +698,53 @@ function Root() {
   const s = useStore();
   const server = useServerState();
 
-  React.useEffect(() => {
-    store.set({ rootMounted: true });
-  }, []);
+  React.useEffect(() => { store.set({ rootMounted: true }); }, []);
 
-  // Restore the remembered layout once.
+  const activePanel = api.useValue(activePanelBinding);
+  const activeScreen = api.useValue(activeScreenBinding);
+  const panelType = activePanel && typeof activePanel.__Type === "string" ? activePanel.__Type : "";
+  // If the game's binding can't be read, fall back to "our button is showing".
+  const photoActive = panelType ? panelType.startsWith(PHOTO_MODE_PANEL) : s.inPhotoMode;
+  const uiHidden = activeScreen === SCREEN_FREE_CAMERA || document.body.classList.contains("hide-ui");
+  React.useEffect(() => { if (store.s.photoActive !== photoActive) store.set({ photoActive }); }, [photoActive]);
+
+  // Restore the Name (and keep the rest of the working layout for Phase 2) once.
   React.useEffect(() => {
     if (s.restored || server.version === undefined) return;
-    let layout = emptyLayout();
-    let mapName = "";
-    if (server.working) {
-      try {
-        const w = JSON.parse(server.working);
-        layout = { ...layout, ...w, guides: { ...DEFAULT_GUIDES, ...(w.guides || {}) }, layers: (w.layers || []).map((l, i) => ({ id: l.id || "w" + i, ...l })) };
-        mapName = w.map_name || "";
-      } catch (e) { /* start fresh */ }
-    }
-    store.set({ layout, mapName, restored: true });
+    shownMessageId = server.messageId;
+    let working = {};
+    try { working = server.working ? JSON.parse(server.working) || {} : {}; } catch (e) { /* start fresh */ }
+    store.set({ working, mapName: typeof working.map_name === "string" ? working.map_name : "", restored: true });
+  }, [server.version]);
+  React.useEffect(scheduleWorkingSave, [s.mapName]);
+
+  // Restore the panel state once.
+  React.useEffect(() => {
+    if (s.uiRestored || server.version === undefined) return;
+    const patch = { uiRestored: true };
+    try {
+      const u = server.ui ? JSON.parse(server.ui) || {} : {};
+      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, panel, modshotAsked, ...extra } = u;
+      patch.uiExtra = extra; // e.g. 0.x's maxDetail and recentColours, kept for later phases
+      if (typeof open === "boolean") patch.open = open;
+      if (typeof collapsed === "boolean") patch.collapsed = collapsed;
+      if (FORMATS.some((f) => f.key === format)) patch.format = format;
+      if (typeof thumbCropX === "number") patch.thumbCropX = clamp(thumbCropX, 0, 1 - THUMB_W);
+      if (overlays && typeof overlays === "object") {
+        const o = { ...DEFAULT_OVERLAYS };
+        for (const k of Object.keys(DEFAULT_OVERLAYS)) if (typeof overlays[k] === typeof DEFAULT_OVERLAYS[k]) o[k] = overlays[k];
+        if (!GUIDE_TYPES.some((g) => g.value === o.guides)) o.guides = "thirds";
+        o.crop_tint_opacity = clamp(o.crop_tint_opacity, 0, 1);
+        o.margin_pct = clamp(o.margin_pct, 0, 25);
+        patch.overlays = o;
+      }
+      if (typeof overlaysOn === "boolean") patch.overlaysOn = overlaysOn;
+    } catch (e) { /* defaults */ }
+    store.set(patch);
   }, [server.version]);
 
-  React.useEffect(scheduleWorkingSave, [s.layout, s.mapName]);
-
-  // Options-menu hotkeys: only active while the panel is open in photo mode.
-  const active = s.inPhotoMode && s.open;
+  // Options-menu hotkeys: only active while PMO is on in photo mode.
+  const active = photoActive && s.open;
   React.useEffect(() => {
     api.trigger(G, "setActive", active ? "1" : "0");
     if (active) setTimeout(raisePhotoPanel, 0);
@@ -1051,34 +757,17 @@ function Root() {
     if (!hotkey || !active) return;
     const name = hotkey.split(":")[0];
     if (name === "capture") capture();
-    else if (isTyping()) return; // typing an H or G in a text box shouldn't toggle things
+    else if (isTyping()) return; // typing in the Name box shouldn't toggle things
     else if (name === "hidePanel") store.set({ panelHidden: !store.s.panelHidden });
-    else if (name === "guides") store.set({ showGuides: !store.s.showGuides });
+    else if (name === "guides") toggleOverlays();
   }, [hotkey]);
 
-  // Restore panel position and capture options once.
-  React.useEffect(() => {
-    if (s.uiRestored || server.version === undefined) return;
-    const patch = { uiRestored: true };
-    try {
-      const u = server.ui ? JSON.parse(server.ui) : {};
-      if (u.panel && typeof u.panel.x === "number") patch.panelPos = u.panel;
-      if (typeof u.maxDetail === "boolean") patch.maxDetail = u.maxDetail;
-      if (typeof u.waitSeconds === "number") patch.waitSeconds = clamp(u.waitSeconds, 1, 15);
-      if (FORMATS.some((f) => f.key === u.format)) patch.format = u.format;
-      if (typeof u.thumbCropX === "number") patch.thumbCropX = clamp(u.thumbCropX, 0, 1 - THUMB_W);
-      if (Array.isArray(u.recentColours)) patch.recentColours = u.recentColours.filter((c) => /^#[0-9A-F]{6}$/i.test(c)).slice(0, 8);
-    } catch (e) { /* defaults */ }
-    store.set(patch);
-  }, [server.version]);
-
-  // The mod asks us to press the game's "take picture": hide our overlay first, then press it.
+  // The mod asks us to press the game's "take picture": hide everything of ours first, then press it.
   const shutter = api.useValue(shutterBinding);
   React.useEffect(() => {
     if (!shutter) return;
     const stage = shutter.split(":")[0];
     if (stage === "shot") {
-      // Hide everything of ours, then press the game's "take picture".
       store.set({ capturing: true });
       setTimeout(() => {
         if (!pressGameShutter()) {
@@ -1094,10 +783,13 @@ function Root() {
     if (!server.busy && store.s.capturing) store.set({ capturing: false });
   }, [server.busy]);
 
-  if (!s.inPhotoMode || !s.open || s.capturing) return null;
-  return h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" } },
-    h(Overlay, { server }),
-    h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, zIndex: 100, pointerEvents: "none" } }, h(Panel, { server })));
+  // Overlays stay while the game's UI is hidden; only PMO's own switch or leaving photo mode removes them.
+  // Our panel and pill hide with the game's UI.
+  if (!photoActive || !s.open || s.capturing) return null;
+  const outside = uiHidden && ReactDOM && typeof ReactDOM.createPortal === "function";
+  return h("div", { ref: (el) => { rootEl = el; if (el) raisedPanel = null; }, style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" } },
+    outside ? ReactDOM.createPortal(h(Overlays, null), hiddenUiLayer()) : h(Overlays, null),
+    s.panelHidden || uiHidden ? null : h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, zIndex: 100, pointerEvents: "none" } }, h(Panel, { server })));
 }
 
 function PhotoModeButton() {
@@ -1109,23 +801,20 @@ function PhotoModeButton() {
     return () => {
       clearTimeout(t);
       pmoButtonEl = null;
-      store.set({ inPhotoMode: false, photoPanelHidden: false });
+      raisedPanel = null;
+      store.set({ inPhotoMode: false });
     };
   }, []);
   const button = h("button", {
     ref: (el) => { if (el) pmoButtonEl = el; },
-    className: photoPanelClasses.footerButton,
-    onClick: () => {
-      const open = !store.s.open;
-      if (!open && store.s.photoPanelHidden) setPhotoPanelHidden(false);
-      store.set({ open, panelHidden: false });
-    },
+    className: cx(cls.photo.footerButton, cls.photo.tabButton, s.open && "selected"),
+    onClick: () => { store.set({ open: !store.s.open, panelHidden: false }); scheduleUiSave(); },
     style: {
-      minWidth: "48rem", height: "40rem", padding: "0 8rem", fontWeight: "bold", fontSize: "13rem", borderRadius: "4rem",
-      background: s.open ? C.accent : "rgba(255,255,255,0.12)", color: s.open ? C.accentDark : "#fff", border: 0, cursor: "pointer",
+      width: "40rem", height: "40rem", flex: "0 0 40rem", padding: 0, borderRadius: "3rem", opacity: 1,
+      color: "#FFFFFF", fontWeight: "bold", fontSize: "13rem",
     },
   }, "PMO");
-  const withTip = ui.Tooltip ? h(ui.Tooltip, { tooltip: s.open ? "Close Photo Mode Overlay" : "Photo Mode Overlay: frame your shot" }, button) : button;
+  const withTip = h(Tip, { tip: s.open ? "Hide Photo Mode Overlay" : "Show Photo Mode Overlay" }, button);
   // Fallback: if the Game slot didn't mount our root, draw it from here.
   return h(React.Fragment, null, withTip, fallback ? h(Root, null) : null);
 }
@@ -1136,19 +825,10 @@ function srcOf(node, depth = 0) {
   return typeof p.src === "string" ? p.src : srcOf(p.children, depth + 1);
 }
 
-function onMouseDownAnywhere(e) {
-  if (store.s.selected < 0) return;
-  for (let el = e.target; el && el !== document; el = el.parentElement) {
-    if (el.getAttribute && el.getAttribute("data-pmo-keep")) return; // a layer, a handle or our panel
-  }
-  store.set({ selected: -1 });
-}
-
 const register = (moduleRegistry) => {
-  document.addEventListener("keydown", onKeyDown, true); // capture phase, so Esc reaches us before the game
-  document.addEventListener("mousedown", onMouseDownAnywhere, true); // click anywhere else to deselect
+  document.addEventListener("keydown", onKeyDown, true); // capture phase (Gameface lesson from 0.x)
 
-  // Same hook Map Thumbnail Generator uses: add our button next to the photo mode "take picture" button.
+  // Add our button next to the photo mode "take picture" button.
   moduleRegistry.extend("game-ui/game/components/tutorials/tutorial-target/tutorial-target.tsx", "TutorialTarget", (Original) =>
     React.forwardRef((props, ref) => {
       const original = h(Original, { ...props, ref });
@@ -1159,7 +839,7 @@ const register = (moduleRegistry) => {
   try {
     moduleRegistry.append("Game", Root);
   } catch (e) {
-    console.log("[PhotoModeOverlay] Could not append to Game; using the photo mode button fallback. " + e);
+    log("Could not append to Game; using the photo mode button fallback. " + e);
   }
 };
 

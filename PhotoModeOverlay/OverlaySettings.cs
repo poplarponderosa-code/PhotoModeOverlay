@@ -196,19 +196,19 @@ namespace PhotoModeOverlay
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.KeepGameCopy)), "Keep the game's own copy" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.KeepGameCopy)), "Captures use the game's photo mode picture. When this is off, the game's file (and its .cid file) is removed after it's been saved as Shot_…, so there's no duplicate." },
 
-                { s.GetOptionGroupLocaleID(OverlaySettings.kKeysGroup), "Hotkeys (work while the Photo Mode Overlay panel is open in photo mode)" },
+                { s.GetOptionGroupLocaleID(OverlaySettings.kKeysGroup), "Hotkeys (work in photo mode while Photo Mode Overlay is on)" },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.CaptureBinding)), "Capture" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.CaptureBinding)), "Take a picture: saves the clean shot and its layout file." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.HidePanelBinding)), "Hide / show panel" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.HidePanelBinding)), "Hide the panel to see the whole frame. Text, images and guides stay." },
-                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.GuidesBinding)), "Guides on / off" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.GuidesBinding)), "Show or hide the thirds, centre, margin and timestamp guides." },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.HidePanelBinding)), "Hide the panel and pill to see the whole frame. The overlays stay." },
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.GuidesBinding)), "Overlays on / off" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.GuidesBinding)), "Show or hide all overlays at once (the pill's overlay button). Each overlay's own switch is kept." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.ResetBindings)), "Reset hotkeys" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.ResetBindings)), "Put the hotkeys back to Ctrl+Shift+S, Ctrl+Shift+H and Ctrl+Shift+G." },
 
                 { s.GetBindingKeyLocaleID(OverlaySettings.kCapture), "Capture" },
                 { s.GetBindingKeyLocaleID(OverlaySettings.kHidePanel), "Hide / show panel" },
-                { s.GetBindingKeyLocaleID(OverlaySettings.kGuides), "Guides on / off" },
+                { s.GetBindingKeyLocaleID(OverlaySettings.kGuides), "Overlays on / off" },
                 { s.GetBindingMapLocaleID(), "Photo Mode Overlay" },
             };
         }

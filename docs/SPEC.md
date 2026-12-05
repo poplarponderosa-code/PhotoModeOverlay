@@ -37,7 +37,7 @@ None of these are ever saved in the clean shot. Each has its own switch in the p
 | Margins | All | Safe margin, default 5% each side. |
 | Crop tint | Thumb | Grey tint outside the 1:1 crop, with an opacity slider (default 60%). Only shown when the crop differs from the screen's shape. |
 | Text and images | All | Rough preview of branding, in a stand-in font (see Text and images). Stored as `logo_text` in the layout file. |
-| Video timestamp | YouTube | Bottom-right, 12% × 12% of the image, where YouTube puts the video's length. Drawn as a solid red rounded rectangle (YouTube red #FF0000, corners about 22% of its height) filling the zone, with "00:00" in bold white, centred. Panel row label "Video timestamp", with a tiny copy of the badge at the right. On by default. Stored as `timestamp_zone` in the layout file. |
+| Video timestamp | YouTube | Bottom-right, 12% × 12% of the image, where YouTube puts the video's length. Drawn as a see-through red rounded rectangle (YouTube red #FF0000 at about 60% opacity, so it reads as a zone; corners about 22% of its height) filling the zone, under the game's photo mode panel, with "00:00" in bold white, centred. Panel row label "Video timestamp", with a tiny copy of the badge at the right. On by default. Stored as `timestamp_zone` in the layout file. |
 | PDX Mods badge | Thumb | Bottom-right, 20% × 20% of the crop. In the game's Select Map grid, maps installed from PDX Mods get a round PDX Mods badge in that corner of the thumbnail. On by default. |
 | Loading screen | Preview | For maps. Off by default. Shows what covers the preview on the game's loading screen (see below). |
 
@@ -74,7 +74,6 @@ Full panel, top to bottom:
 4. **Overlays:** one checkbox per row (see Overlays), like the game's rows. Rows change with the format; everything else stays in place. *(Phase 2:* the **Text and images** row with **+ Text** and **+ Image**.)
 5. **Preset:** dropdown, **+** (save the current format's layers as a preset) and a button that opens the Images folder. *(Phase 2.)*
 6. **Capture** *(Phase 3)*:
-   - "Overlays with UI hidden": off by default.
    - "Save rough preview": on by default.
 7. **Bottom row:** the pill itself (see Pill). Collapsing removes everything above it, so the bottom row's buttons never move.
 
@@ -104,6 +103,7 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 - Buttons are 40 × 40 squares like the game panel's bottom row.
 - **Draggable** by the grip; see Docking for where it goes and which way it opens.
 - **Fully hidden** with the mod's photo mode button or a hotkey.
+- **Game UI hidden** (photo mode's Hide UI): the overlays stay; the panel and pill hide with the game's UI. Only PMO's own switch or leaving photo mode removes the overlays. The capture hotkey still works.
 - The pill sits on top of the overlays; the game's photo mode panel is kept above the overlays too, so it stays usable.
 
 ## Text and images
@@ -170,7 +170,7 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 
 1. **Phase 1 — Frame and capture:** panel and pill in the game's style (format selector, Name, overlay checkboxes, collapse, docking, drag, re-dock, remembered state, hide), the three formats, Thumb crop with tint, Thirds guides, margins, video timestamp badge, PDX Mods badge zone, loading screen zones, capture through the game's picture, `Shot_` names, clean shot and layout file (`format_version` 2), new folders with the one-time move, Options page (folders, hotkeys, keep game copy).
 2. **Phase 2 — Text and images:** per-format layers, + Text / + Image, on-screen editing with the floating toolbar, colour picker, Use name, presets per format.
-3. **Phase 3 — Extra outputs and backup:** rough preview, cropped copy, "Overlays with UI hidden", max detail, Back up / Restore, onboarding pointer.
+3. **Phase 3 — Extra outputs and backup:** rough preview, cropped copy, max detail, Back up / Restore, onboarding pointer.
 4. **Phase 4 — Later:** more guide types, more hotkeys (show overlay, pill/panel, cycle format).
 
 Each phase ends with a build to try in the game before the next starts.
@@ -192,6 +192,6 @@ Each phase ends with a build to try in the game before the next starts.
 - [x] Default pill position on first run: docked on the game panel (see Docking).
 - [ ] What the game shows when its photo mode panel is collapsed with «, so the hidden-panel corner can be placed exactly.
 - [x] Menu and loading layout: screenshots in; see the Loading screen overlay and the table of where the preview shows.
-- [ ] Whether "Overlays with UI hidden" is possible (the game may hide mod UI along with its own).
+- [x] Overlays with the game's UI hidden: possible, and always on (see Pill).
 
 **Shelved:** tagging shots to an "active mod" while shooting.
