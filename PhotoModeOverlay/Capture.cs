@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 
-namespace VideoThumbnailOverlay
+namespace PhotoModeOverlay
 {
     /// <summary>
     /// Capture uses the game's own photo mode picture, which already leaves out every bit of UI
@@ -26,7 +26,7 @@ namespace VideoThumbnailOverlay
             {
                 if (s_Instance == null)
                 {
-                    var go = new GameObject("VideoThumbnailOverlay.Capture");
+                    var go = new GameObject("PhotoModeOverlay.Capture");
                     DontDestroyOnLoad(go);
                     s_Instance = go.AddComponent<CaptureRunner>();
                 }

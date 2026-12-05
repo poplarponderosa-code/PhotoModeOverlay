@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
 
-namespace VideoThumbnailOverlay
+namespace PhotoModeOverlay
 {
     /// <summary>
     /// Everything that touches the disk: the shared locations file, presets, images,

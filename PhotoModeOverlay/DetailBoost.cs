@@ -2,7 +2,7 @@ using System;
 using System.Reflection;
 using Unity.Entities;
 
-namespace VideoThumbnailOverlay
+namespace PhotoModeOverlay
 {
     /// <summary>
     /// "Max detail" for a capture: raises the game's level-of-detail factor so distant objects

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace VideoThumbnailOverlay
+namespace PhotoModeOverlay
 {
     /// <summary>
     /// Small, dependency-free JSON reader/writer.

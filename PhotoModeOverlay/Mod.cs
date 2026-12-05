@@ -5,11 +5,11 @@ using Game;
 using Game.Modding;
 using Game.SceneFlow;
 
-namespace VideoThumbnailOverlay
+namespace PhotoModeOverlay
 {
     public class Mod : IMod
     {
-        public static ILog log = LogManager.GetLogger($"{nameof(VideoThumbnailOverlay)}.{nameof(Mod)}").SetShowsErrorsInUI(false);
+        public static ILog log = LogManager.GetLogger($"{nameof(PhotoModeOverlay)}.{nameof(Mod)}").SetShowsErrorsInUI(false);
 
         /// <summary>Options page (folders, capture, hotkeys). Null if it couldn't be set up.</summary>
         public static OverlaySettings Settings { get; private set; }
@@ -18,7 +18,7 @@ namespace VideoThumbnailOverlay
         {
             var v = typeof(Mod).Assembly.GetName().Version;
             if (v != null) Storage.AppVersion = $"{v.Major}.{v.Minor}.{v.Build}";
-            log.Info($"Video Thumbnail Overlay {Storage.AppVersion} loading");
+            log.Info($"Photo Mode Overlay {Storage.AppVersion} loading");
 
             // Options page (folders, capture, hotkeys). If this fails, the panel falls back to its own key handling.
             try
@@ -27,7 +27,7 @@ namespace VideoThumbnailOverlay
                 settings.RegisterInOptionsUI();
                 GameManager.instance.localizationManager.AddSource("en-US", new LocaleEN(settings));
                 settings.RegisterKeyBindings();
-                AssetDatabase.global.LoadSettings(nameof(VideoThumbnailOverlay), settings, new OverlaySettings(this));
+                AssetDatabase.global.LoadSettings(nameof(PhotoModeOverlay), settings, new OverlaySettings(this));
                 settings.MarkReady(); // folder boxes start working only after the saved settings have loaded (locations.json is the record)
                 settings.InitActions();
                 Settings = settings;
@@ -45,7 +45,7 @@ namespace VideoThumbnailOverlay
         {
             try { Settings?.UnregisterInOptionsUI(); } catch { /* shutting down */ }
             Settings = null;
-            log.Info("Video Thumbnail Overlay unloaded");
+            log.Info("Photo Mode Overlay unloaded");
         }
     }
 }

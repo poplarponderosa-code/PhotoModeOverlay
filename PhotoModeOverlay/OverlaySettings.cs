@@ -6,14 +6,14 @@ using Game.Input;
 using Game.Modding;
 using Game.Settings;
 
-namespace VideoThumbnailOverlay
+namespace PhotoModeOverlay
 {
     /// <summary>
-    /// Options → Video Thumbnail Overlay: folders, capture options and rebindable hotkeys.
+    /// Options → Photo Mode Overlay: folders, capture options and rebindable hotkeys.
     /// Based on the keybinding example in the official mod template.
-    /// The hotkeys only work while the Video Thumbnail panel is open in photo mode.
+    /// The hotkeys only work while the Photo Mode Overlay panel is open in photo mode.
     /// </summary>
-    [FileLocation(nameof(VideoThumbnailOverlay))]
+    [FileLocation(nameof(PhotoModeOverlay))]
     [SettingsUIGroupOrder(kFoldersGroup, kCaptureGroup, kKeysGroup)]
     [SettingsUIShowGroupName(kFoldersGroup, kCaptureGroup, kKeysGroup)]
     [SettingsUIKeyboardAction(kCapture, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
@@ -25,11 +25,11 @@ namespace VideoThumbnailOverlay
         public const string kFoldersGroup = "Folders";
         public const string kCaptureGroup = "Capture";
         public const string kKeysGroup = "Hotkeys";
-        public const string kUsage = "VideoThumbnailOverlay";
+        public const string kUsage = "PhotoModeOverlay";
 
-        public const string kCapture = "VTO_Capture";
-        public const string kHidePanel = "VTO_HidePanel";
-        public const string kGuides = "VTO_Guides";
+        public const string kCapture = "PMO_Capture";
+        public const string kHidePanel = "PMO_HidePanel";
+        public const string kGuides = "PMO_Guides";
 
         // Plain fields (not properties) so they don't show up as options.
         private bool m_KeysRegistered;
@@ -184,7 +184,7 @@ namespace VideoThumbnailOverlay
             var s = m_Settings;
             return new Dictionary<string, string>
             {
-                { s.GetSettingsLocaleID(), "Video Thumbnail Overlay" },
+                { s.GetSettingsLocaleID(), "Photo Mode Overlay" },
                 { s.GetOptionTabLocaleID(OverlaySettings.kSection), "Main" },
 
                 { s.GetOptionGroupLocaleID(OverlaySettings.kFoldersGroup), "Folders" },
@@ -208,7 +208,7 @@ namespace VideoThumbnailOverlay
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.KeepGameCopy)), "Keep the game's own copy" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.KeepGameCopy)), "Captures use the game's photo mode picture. When this is off, the game's file (and its .cid file) is removed after it's been saved as YTShot_…, so there's no duplicate." },
 
-                { s.GetOptionGroupLocaleID(OverlaySettings.kKeysGroup), "Hotkeys (work while the Video Thumbnail panel is open in photo mode)" },
+                { s.GetOptionGroupLocaleID(OverlaySettings.kKeysGroup), "Hotkeys (work while the Photo Mode Overlay panel is open in photo mode)" },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.CaptureBinding)), "Capture" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.CaptureBinding)), "Save the clean shot and layout file." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.HidePanelBinding)), "Hide / show panel" },
@@ -221,7 +221,7 @@ namespace VideoThumbnailOverlay
                 { s.GetBindingKeyLocaleID(OverlaySettings.kCapture), "Capture" },
                 { s.GetBindingKeyLocaleID(OverlaySettings.kHidePanel), "Hide / show panel" },
                 { s.GetBindingKeyLocaleID(OverlaySettings.kGuides), "Guides on / off" },
-                { s.GetBindingMapLocaleID(), "Video Thumbnail Overlay" },
+                { s.GetBindingMapLocaleID(), "Photo Mode Overlay" },
             };
         }
 

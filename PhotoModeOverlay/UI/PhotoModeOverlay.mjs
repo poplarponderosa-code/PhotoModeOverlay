@@ -1,7 +1,7 @@
 /*!
  * Cities: Skylines II UI Module
  *
- * Id: VideoThumbnailOverlay
+ * Id: PhotoModeOverlay
  * Version: 0.3.0
  * Dependencies:
  *
@@ -15,7 +15,7 @@ const api = window["cs2/api"];
 const modding = window["cs2/modding"];
 const ui = window["cs2/ui"] || {};
 
-const G = "VideoThumbnailOverlay";
+const G = "PhotoModeOverlay";
 const stateBinding = api.bindValue(G, "state", "{}");
 const hotkeyBinding = api.bindValue(G, "hotkey", "");
 const shutterBinding = api.bindValue(G, "shutter", "");
@@ -53,7 +53,7 @@ const store = {
     modshotAsked: false,     // the first-capture "Do you use ModShot?" question has been answered
     askModShot: false,       // the question is showing now
     recentColours: [],
-    photoPanelHidden: false, // the game's own photo mode panel, hidden from our panel    // true when Options → Video Thumbnail Overlay handles the hotkeys
+    photoPanelHidden: false, // the game's own photo mode panel, hidden from our panel
   },
   listeners: new Set(),
   set(patch) {
@@ -62,8 +62,8 @@ const store = {
   },
 };
 
-// Handy when debugging in the game's UI dev tools: window.__vtoStore.s
-window.__vtoStore = store;
+// Handy when debugging in the game's UI dev tools: window.__pmoStore.s
+window.__pmoStore = store;
 
 function useStore() {
   const [, force] = React.useReducer((x) => x + 1, 0);
@@ -173,12 +173,12 @@ function scheduleWorkingSave() {
 
 // ---------------------------------------------------------------- the game's photo mode panel
 
-// Our VTO button sits right after the game's "take picture" button, inside the photo mode panel.
-let vtoButtonEl = null;
+// Our PMO button sits right after the game's "take picture" button, inside the photo mode panel.
+let pmoButtonEl = null;
 
-/** The game's "take picture" button: the element just before our VTO button. */
+/** The game's "take picture" button: the element just before our PMO button. */
 function findTakePictureButton() {
-  let el = vtoButtonEl;
+  let el = pmoButtonEl;
   // Walk up past any wrapper (e.g. a tooltip) until there's a previous sibling.
   for (let i = 0; el && i < 4 && !el.previousElementSibling; i++) el = el.parentElement;
   const prev = el && el.previousElementSibling;
@@ -199,7 +199,7 @@ function pressGameShutter() {
 function findPhotoPanel() {
   const names = Object.values(photoPanelClasses || {}).filter((v) => typeof v === "string" && v);
   let found = null;
-  for (let el = vtoButtonEl && vtoButtonEl.parentElement; el && el !== document.body; el = el.parentElement) {
+  for (let el = pmoButtonEl && pmoButtonEl.parentElement; el && el !== document.body; el = el.parentElement) {
     const cls = typeof el.className === "string" ? el.className.split(/\s+/) : [];
     if (cls.some((c) => names.includes(c))) found = el;
   }
@@ -486,7 +486,7 @@ function LayerView({ layer, index, frame, frameEl, selected, interactive, imageH
     style: { position: "absolute", left: ax + "px", top: ay + "px", transform: `rotate(${layer.rotation || 0}deg)`, transformOrigin: "0 0" },
   },
   h("div", {
-    "data-vto-keep": "1",
+    "data-pmo-keep": "1",
     onMouseDown: onBodyDown,
     style: { position: "absolute", left: 0, top: 0, transform: `translate(${shiftX}, -50%)`, pointerEvents: interactive ? "auto" : "none", cursor: interactive ? "move" : "default" },
   },
@@ -611,7 +611,7 @@ function SetupView({ server, editing }) {
   const failed = saving && server.messageKind === "error";
   return h("div", null,
     h("div", { style: { display: "flex", alignItems: "center", marginBottom: "6rem" } },
-      back, h("div", { style: { fontSize: "16rem", fontWeight: "bold" } }, editing ? "Change folders" : "Set up Video Thumbnail Overlay")),
+      back, h("div", { style: { fontSize: "16rem", fontWeight: "bold" } }, editing ? "Change folders" : "Set up Photo Mode Overlay")),
     h("div", { style: { ...st.small, marginBottom: "10rem" } }, "Choose where captures, presets and images are kept. ModShot uses the same folders." + (editing ? " Esc goes back." : "")),
     server.setupProblem ? h("div", { style: { color: C.bad, fontSize: "12rem", marginBottom: "8rem" } }, server.setupProblem) : null,
     h("div", { style: st.small }, "Screenshots folder"),
@@ -836,7 +836,7 @@ function ModShotQuestion() {
     choice("Yes, I use ModShot", "Save the clean shot and a layout file. Finish the thumbnail in ModShot.", () => choose(true, false), true),
     choice("No, just save images", "Save the clean shot and a finished image with your text and images drawn in (in the game's font).", () => choose(false, true)),
     choice("Both", "Save the clean shot, the layout file and a finished image.", () => choose(true, true)),
-    h("div", { style: { ...st.small, marginTop: "4rem" } }, "You can change this any time in Options → Video Thumbnail Overlay → Capture."),
+    h("div", { style: { ...st.small, marginTop: "4rem" } }, "You can change this any time in Options → Photo Mode Overlay → Capture."),
     h(Btn, { style: { marginTop: "8rem" }, onClick: () => store.set({ askModShot: false }) }, "Cancel"));
 }
 
@@ -890,11 +890,11 @@ function Panel({ server }) {
     style: { display: "flex", alignItems: "center", marginBottom: "8rem", cursor: "move" },
   },
     h("div", { style: { color: C.dim, marginRight: "8rem", fontSize: "14rem", letterSpacing: "-2rem" } }, "::"),
-    h("div", { style: { flex: 1, fontWeight: "bold", fontSize: "15rem" } }, "Video Thumbnail"),
+    h("div", { style: { flex: 1, fontWeight: "bold", fontSize: "15rem" } }, "Photo Mode Overlay"),
     h(Btn, {
       title: s.photoPanelHidden ? "Show the game's photo mode panel" : "Hide the game's photo mode panel (this panel keeps working)",
       on: s.photoPanelHidden,
-      onClick: () => { if (!setPhotoPanelHidden(!s.photoPanelHidden)) console.log("[VideoThumbnailOverlay] Couldn't find the photo mode panel to hide."); },
+      onClick: () => { if (!setPhotoPanelHidden(!s.photoPanelHidden)) console.log("[PhotoModeOverlay] Couldn't find the photo mode panel to hide."); },
     }, s.photoPanelHidden ? "Show photo UI" : "Hide photo UI"),
     h(Btn, { title: "Hide this panel (Ctrl+Shift+H)", onClick: () => store.set({ panelHidden: true }) }, "Hide"),
     h(Btn, { title: "Close", onClick: () => { if (s.photoPanelHidden) setPhotoPanelHidden(false); store.set({ open: false }); } }, "×"));
@@ -907,22 +907,22 @@ function Panel({ server }) {
 
   const notConnected = connected ? null : h("div", {
     style: { background: "rgba(255,107,107,0.15)", border: `1rem solid ${C.bad}`, borderRadius: "4rem", padding: "8rem", marginBottom: "8rem", fontSize: "12rem", color: C.text },
-  }, "Not connected to the mod's DLL. The panel loaded, but the C# part of the mod isn't running, so folders, presets and capture can't work. Check that VideoThumbnailOverlay.dll is in the mod's folder and look in Logs\\Modding.log for errors.");
+  }, "Not connected to the mod's DLL. The panel loaded, but the C# part of the mod isn't running, so folders, presets and capture can't work. Check that PhotoModeOverlay.dll is in the mod's folder and look in Logs\\Modding.log for errors.");
 
   if (server.setupNeeded || s.editFolders) {
-    return h("div", { "data-vto-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() }, header,
+    return h("div", { "data-pmo-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() }, header,
       h("div", { style: scrollStyle }, notConnected, h(SetupView, { server, editing: !server.setupNeeded })));
   }
 
   if (s.askModShot) {
-    return h("div", { "data-vto-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() }, header,
+    return h("div", { "data-pmo-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() }, header,
       h("div", { style: scrollStyle }, notConnected, h(ModShotQuestion, null)));
   }
 
   const sel = s.selected >= 0 ? s.layout.layers[s.selected] : null;
   const msgColour = server.messageKind === "error" || server.messageKind === "needName" ? C.bad : server.messageKind === "ok" ? C.ok : C.dim;
 
-  return h("div", { "data-vto-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() },
+  return h("div", { "data-pmo-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() },
     header,
     h("div", { style: scrollStyle },
     notConnected,
@@ -956,10 +956,10 @@ function Panel({ server }) {
     }, server.busy ? "Capturing…" : "Capture"),
     server.message ? h("div", { style: { color: msgColour, fontSize: "12rem", marginTop: "6rem", wordBreak: "break-all" } }, server.message) : null,
     h("div", { style: { ...st.small, marginTop: "8rem" } },
-      "Folders and hotkeys: Options → Video Thumbnail Overlay. " +
+      "Folders and hotkeys: Options → Photo Mode Overlay. " +
       (server.hotkeysInGame ? "" : "Ctrl+Shift+S capture · H hide panel · G guides. ") +
       "Arrows nudge (Shift ×10) · Shift while rotating = free"),
-    h("div", { style: { ...st.small, marginTop: "4rem", opacity: 0.7 } }, "Video Thumbnail Overlay " + (server.version || ""))));
+    h("div", { style: { ...st.small, marginTop: "4rem", opacity: 0.7 } }, "Photo Mode Overlay " + (server.version || ""))));
 }
 
 // ---------------------------------------------------------------- hotkeys
@@ -1105,12 +1105,12 @@ function PhotoModeButton() {
     const t = setTimeout(() => setFallback(!store.s.rootMounted), 1000);
     return () => {
       clearTimeout(t);
-      vtoButtonEl = null;
+      pmoButtonEl = null;
       store.set({ inPhotoMode: false, photoPanelHidden: false });
     };
   }, []);
   const button = h("button", {
-    ref: (el) => { if (el) vtoButtonEl = el; },
+    ref: (el) => { if (el) pmoButtonEl = el; },
     className: photoPanelClasses.footerButton,
     onClick: () => {
       const open = !store.s.open;
@@ -1121,8 +1121,8 @@ function PhotoModeButton() {
       minWidth: "48rem", height: "40rem", padding: "0 8rem", fontWeight: "bold", fontSize: "13rem", borderRadius: "4rem",
       background: s.open ? C.accent : "rgba(255,255,255,0.12)", color: s.open ? C.accentDark : "#fff", border: 0, cursor: "pointer",
     },
-  }, "VTO");
-  const withTip = ui.Tooltip ? h(ui.Tooltip, { tooltip: s.open ? "Close Video Thumbnail Overlay" : "Video Thumbnail Overlay: text, images and guides" }, button) : button;
+  }, "PMO");
+  const withTip = ui.Tooltip ? h(ui.Tooltip, { tooltip: s.open ? "Close Photo Mode Overlay" : "Photo Mode Overlay: frame your shot" }, button) : button;
   // Fallback: if the Game slot didn't mount our root, draw it from here.
   return h(React.Fragment, null, withTip, fallback ? h(Root, null) : null);
 }
@@ -1136,7 +1136,7 @@ function srcOf(node, depth = 0) {
 function onMouseDownAnywhere(e) {
   if (store.s.selected < 0) return;
   for (let el = e.target; el && el !== document; el = el.parentElement) {
-    if (el.getAttribute && el.getAttribute("data-vto-keep")) return; // a layer, a handle or our panel
+    if (el.getAttribute && el.getAttribute("data-pmo-keep")) return; // a layer, a handle or our panel
   }
   store.set({ selected: -1 });
 }
@@ -1156,7 +1156,7 @@ const register = (moduleRegistry) => {
   try {
     moduleRegistry.append("Game", Root);
   } catch (e) {
-    console.log("[VideoThumbnailOverlay] Could not append to Game; using the photo mode button fallback. " + e);
+    console.log("[PhotoModeOverlay] Could not append to Game; using the photo mode button fallback. " + e);
   }
 };
 

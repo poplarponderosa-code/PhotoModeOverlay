@@ -8,16 +8,16 @@ using Colossal.UI.Binding;
 using Game.UI;
 using UnityEngine;
 
-namespace VideoThumbnailOverlay
+namespace PhotoModeOverlay
 {
     /// <summary>
-    /// Bridge between the in-game panel (VideoThumbnailOverlay.mjs) and the disk.
+    /// Bridge between the in-game panel (PhotoModeOverlay.mjs) and the disk.
     /// One value binding ("state", a JSON string) plus a handful of triggers.
     /// </summary>
     public partial class OverlayUISystem : UISystemBase
     {
-        public const string kGroup = "VideoThumbnailOverlay";
-        private const string kImageHost = "vto-images";
+        public const string kGroup = "PhotoModeOverlay";
+        private const string kImageHost = "pmo-images";
 
         private ValueBinding<string> m_State;
         private Storage.Locations m_Locations;
@@ -460,7 +460,7 @@ namespace VideoThumbnailOverlay
         // ---------- Images in the UI ----------
 
         /// <summary>
-        /// Lets the panel show files from the Images folder as coui://vto-images/&lt;file&gt;.
+        /// Lets the panel show files from the Images folder as coui://pmo-images/&lt;file&gt;.
         /// Called through reflection so a change to the game's UI API can't stop the mod loading;
         /// if it fails, images show as named placeholders instead.
         /// </summary>
