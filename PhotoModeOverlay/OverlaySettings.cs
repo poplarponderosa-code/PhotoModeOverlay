@@ -197,7 +197,7 @@ namespace PhotoModeOverlay
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.OpenDataFolder)), "Open data folder" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.OpenDataFolder)), "Open the data folder (Presets and Images) in File Explorer." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.ResetFolders)), "Reset folders" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.ResetFolders)), "Go back to the game's Screenshots folder and Documents\\Video Thumbnail Overlay." },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.ResetFolders)), "Go back to the game's Screenshots folder and Documents\\Photo Mode Overlay." },
                 { s.GetOptionWarningLocaleID(nameof(OverlaySettings.ResetFolders)), "Reset both folders to the defaults?" },
 
                 { s.GetOptionGroupLocaleID(OverlaySettings.kCaptureGroup), "Capture" },

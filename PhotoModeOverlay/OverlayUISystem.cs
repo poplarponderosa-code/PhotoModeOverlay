@@ -86,7 +86,7 @@ namespace PhotoModeOverlay
                 if (m_Locations == null && !File.Exists(Storage.LocationsFile))
                 {
                     // First run: use the game's own Screenshots folder (where photo mode saves)
-                    // and Documents\Video Thumbnail Overlay. They can be changed later.
+                    // and Documents\Photo Mode Overlay. They can be changed later.
                     Storage.SaveLocations(Storage.DefaultScreenshotsDir, Storage.DefaultDataDir);
                     m_Locations = Storage.LoadLocations(out m_LocationsProblem);
                     Mod.log.Info(m_Locations != null
