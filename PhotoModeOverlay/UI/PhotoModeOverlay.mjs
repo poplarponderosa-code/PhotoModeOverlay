@@ -145,6 +145,8 @@ const store = {
     open: true,              // PMO shown at all (the PMO button in the game's panel)
     panelHidden: false,      // the pill and panel hidden by the hotkey; overlays stay
     collapsed: false,        // only the bottom row (the pill) shows
+    docked: true,            // on top of the game's photo mode panel (first run)
+    undockedPos: { x: 0.7, y: 0.5 }, // where the pill was put, top-left corner as fractions of the screen
     format: "youtube",       // first run: YouTube 16:9
     thumbCropX: (1 - THUMB_W) / 2,
     overlays: { ...DEFAULT_OVERLAYS },
@@ -195,6 +197,7 @@ function scheduleUiSave() {
     api.trigger(G, "saveUi", JSON.stringify({
       ...s.uiExtra, format_version: 1,
       open: s.open, collapsed: s.collapsed, format: s.format, thumbCropX: s.thumbCropX,
+      dock: { docked: s.docked, x: s.undockedPos.x, y: s.undockedPos.y },
       overlays: s.overlays, overlaysOn: s.overlaysOn,
     }));
   }, 400);
@@ -394,11 +397,28 @@ function FrameIcon({ size = 22, colour = "#FFFFFF", opacity = 1 }) {
     bar("h1", t + 1, third(1), size - 2 * t - 2, 1, 0.45), bar("h2", t + 1, third(2), size - 2 * t - 2, 1, 0.45));
 }
 
-/** Six dots: the drag handle. */
-function Grip() {
-  const dot = (key, l, t) => h("div", { key, style: { position: "absolute", left: l + "rem", top: t + "rem", width: "4rem", height: "4rem", borderRadius: "2rem", backgroundColor: "rgba(255,255,255,0.6)" } });
-  return h("div", { style: { position: "relative", width: "12rem", height: "20rem", flex: "0 0 12rem", marginRight: "6rem" } },
-    dot("a", 0, 0), dot("b", 8, 0), dot("c", 0, 8), dot("d", 8, 8), dot("e", 0, 16), dot("f", 8, 16));
+/** Follows the mouse until the button is released (document listeners, as in 0.x). */
+function startDrag(e, onMove, onEnd) {
+  e.stopPropagation();
+  e.preventDefault();
+  const sx = e.clientX, sy = e.clientY;
+  const move = (ev) => onMove(ev, ev.clientX - sx, ev.clientY - sy);
+  const up = () => {
+    document.removeEventListener("mousemove", move);
+    document.removeEventListener("mouseup", up);
+    if (onEnd) onEnd();
+  };
+  document.addEventListener("mousemove", move);
+  document.addEventListener("mouseup", up);
+}
+
+/** Six dots: the drag handle. Drag to move the pill; double-click to dock it. */
+function Grip({ onMouseDown, onDoubleClick }) {
+  const dot = (key, l, t) => h("div", { key, style: { position: "absolute", left: l + 4 + "rem", top: t + 10 + "rem", width: "4rem", height: "4rem", borderRadius: "2rem", backgroundColor: "rgba(255,255,255,0.6)" } });
+  // The hit area is bigger than the dots, so the grip is easy to catch.
+  return h(Tip, { tip: "Drag to move · double-click to dock" },
+    h("div", { onMouseDown, onDoubleClick, style: { position: "relative", width: "20rem", height: "40rem", flex: "0 0 20rem", marginLeft: "-4rem", marginRight: "2rem", cursor: "move" } },
+      dot("a", 0, 0), dot("b", 8, 0), dot("c", 0, 8), dot("d", 8, 8), dot("e", 0, 16), dot("f", 8, 16)));
 }
 
 /** 40 × 40 square button in the game's tab-button style (selected = the game's blue). */
@@ -522,12 +542,14 @@ function OverlayRows() {
 }
 
 /** The bottom row: identical in the open panel and on its own as the pill. */
-function BottomRow({ server }) {
+function BottomRow({ server, openDown, rowRef, onGripDown, onGripDoubleClick }) {
   const s = useStore();
   const fmt = FORMATS.find((f) => f.key === s.format) || FORMATS[2];
   const busy = !!server.busy;
-  return h("div", { style: { display: "flex", flexDirection: "row", alignItems: "center", padding: "6rem 8rem" } },
-    h(Grip, null),
+  // The chevron points the way the panel will open, and the other way to close it.
+  const pointsUp = s.collapsed ? !openDown : openDown;
+  return h("div", { ref: rowRef, style: { display: "flex", flexDirection: "row", alignItems: "center", padding: "6rem 8rem" } },
+    h(Grip, { onMouseDown: onGripDown, onDoubleClick: onGripDoubleClick }),
     h(SquareButton, { tip: "Take picture" + (s.hotkeysInGame ? "" : " (Ctrl+Shift+S)"), disabled: busy, onClick: capture },
       h(MaskIcon, { src: "Media/PhotoMode/TakePicture.svg", size: "24rem" })),
     h(Tip, { tip: "Format: click to change" },
@@ -550,7 +572,7 @@ function BottomRow({ server }) {
       tip: s.collapsed ? "Open the panel" : "Shrink to the pill",
       style: { marginLeft: "6rem" },
       onClick: () => { store.set({ collapsed: !s.collapsed }); scheduleUiSave(); },
-    }, h(MaskIcon, { src: s.collapsed ? "Media/Glyphs/ThickStrokeArrowUp.svg" : "Media/Glyphs/ThickStrokeArrowDown.svg", size: "16rem" })));
+    }, h(MaskIcon, { src: pointsUp ? "Media/Glyphs/ThickStrokeArrowUp.svg" : "Media/Glyphs/ThickStrokeArrowDown.svg", size: "16rem" })));
 }
 
 // The message last shown; set to the current one when the mod first connects, so an old
@@ -582,6 +604,11 @@ function Toast({ text, error }) {
   }, text);
 }
 
+function dockPill() {
+  store.set({ docked: true });
+  scheduleUiSave();
+}
+
 function Panel({ server }) {
   const s = useStore();
   const win = useWindowSize();
@@ -590,39 +617,105 @@ function Panel({ server }) {
   const [waited, setWaited] = React.useState(false);
   React.useEffect(() => { const t = setTimeout(() => setWaited(true), 3000); return () => clearTimeout(t); }, []);
 
-  // Docked on top of the game's panel: same left edge and width, a small gap, opening upward.
-  // If the game's panel isn't showing, drop to where its bottom-right corner was.
+  // The pill's height, measured (it follows the game's UI scale).
+  const rowRef = React.useRef(null);
+  const [pillH, setPillH] = React.useState(52);
+  React.useEffect(() => {
+    const el = rowRef.current;
+    if (!el) return;
+    const ph = Math.round(el.getBoundingClientRect().height);
+    if (ph > 0 && Math.abs(ph - pillH) > 1) setPillH(ph);
+  });
+
+  // Dock spot: on top of the game's panel (same left edge and width, a small gap), measured each frame.
+  // If the game's panel isn't showing, it's where that panel's bottom-right corner was.
   const gap = Math.round(win.h * 0.009) + 2;
-  let left, bottom, width;
+  let width, dock;
   if (box) {
-    left = box.left; width = box.width; bottom = win.h - box.top + gap;
+    width = box.width;
+    dock = { left: box.left, top: box.top - gap - pillH };
   } else {
     const l = last || { right: win.w - 10, bottom: win.h - 10, width: Math.round((win.w * 400) / 1920) };
-    width = l.width; left = l.right - width; bottom = win.h - l.bottom;
+    width = l.width;
+    dock = { left: l.right - width, top: l.bottom - pillH };
   }
-  // Never cover the game's top-right buttons: leave the top strip free.
-  const maxHeight = Math.max(80, win.h - bottom - Math.round(win.h * 0.06));
+  const clampPos = (p) => ({ left: Math.round(clamp(p.left, 0, Math.max(0, win.w - width))), top: Math.round(clamp(p.top, 0, Math.max(0, win.h - pillH))) });
+  const snap = Math.max(30, Math.round(win.h * 0.05)); // how close to the dock spot counts as "near"
+  const dockRef = React.useRef(dock);
+  dockRef.current = dock;
+
+  // Where the pill is: being dragged, docked, or where it was put (kept as fractions, clamped on screen).
+  const [drag, setDrag] = React.useState(null); // { left, top, near } while dragging
+  let pill;
+  if (drag) pill = { left: drag.left, top: drag.top };
+  else if (s.docked) pill = dock;
+  else pill = clampPos({ left: s.undockedPos.x * win.w, top: s.undockedPos.y * win.h });
+
+  // Docked: always opens upward. Undocked: toward the side with more room.
+  const willDock = drag ? drag.near : s.docked;
+  const openDown = !willDock && pill.top + pillH / 2 < win.h / 2;
+
+  const onGripDown = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const start = { left: pill.left, top: pill.top };
+    let moved = false, lastPos = start, lastNear = s.docked;
+    startDrag(e, (ev, dx, dy) => {
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return; // a click (or double-click) isn't a drag
+      moved = true;
+      lastPos = clampPos({ left: start.left + dx, top: start.top + dy });
+      const d = dockRef.current;
+      lastNear = Math.abs(lastPos.left - d.left) < snap * 2 && Math.abs(lastPos.top - d.top) < snap;
+      setDrag({ ...lastPos, near: lastNear });
+    }, () => {
+      if (!moved) return;
+      if (lastNear) store.set({ docked: true });
+      else store.set({ docked: false, undockedPos: { x: round(lastPos.left / window.innerWidth), y: round(lastPos.top / window.innerHeight) } });
+      setDrag(null);
+      scheduleUiSave();
+    });
+  };
 
   let notice = null;
   if (server.version === undefined && waited) notice = { text: "Not connected to the mod's DLL: PhotoModeOverlay.dll isn't running. Look in Logs\\Modding.log.", error: true };
   else if (server.setupNeeded) notice = { text: "Folders aren't set: " + (server.setupProblem || "locations.json is missing.") + " Fix them in Options → Photo Mode Overlay.", error: true };
+  const message = notice || toast;
 
-  return h("div", {
-    className: cx(cls.panel.panel),
-    onMouseDown: (e) => e.stopPropagation(),
+  const line = "1rem solid #4c5766";
+  const row = h("div", { key: "row", style: s.collapsed ? null : openDown ? { borderBottom: line } : { borderTop: line } },
+    h(BottomRow, { server, openDown, rowRef, onGripDown, onGripDoubleClick: dockPill }));
+  const body = s.collapsed ? null : h("div", { key: "body", style: { flex: "0 1 auto", minHeight: 0, overflowY: "auto", padding: "0 10rem 8rem 10rem" } },
+    h(FormatTabs, null),
+    h(NameRow, null),
+    h(OverlayRows, null));
+  const header = s.collapsed ? null : h(Header, { key: "header" });
+  const content = (key, ...children) => h("div", { key, className: cls.panelTheme.content, style: { display: "flex", flexDirection: "column", minHeight: 0, flex: "0 1 auto" } }, children);
+  const msg = message ? h("div", { key: "msg", style: openDown ? { marginTop: "6rem" } : null }, h(Toast, message)) : null;
+
+  // The pill row never moves when the panel opens or closes: opening upward the panel grows above it
+  // (anchored at the pill's bottom edge), opening downward it grows below it (anchored at its top edge).
+  // Never cover the game's top-right buttons when growing upward: leave the top strip free.
+  const topReserve = Math.round(win.h * 0.06);
+  const style = openDown
+    ? { top: pill.top + "px", maxHeight: Math.max(80, win.h - pill.top - 10) + "px" }
+    : { bottom: win.h - (pill.top + pillH) + "px", maxHeight: Math.max(80, pill.top + pillH - topReserve) + "px" };
+  const parts = openDown
+    ? [content("pill", row), header, body ? content("main", body) : null, msg]
+    : [msg && h("div", { key: "msgwrap", style: { marginBottom: "0" } }, h(Toast, message)), header, content("main", body, row)];
+
+  const dockSpot = drag && drag.near ? h("div", {
     style: {
-      position: "absolute", left: left + "px", bottom: bottom + "px", width: width + "px", maxHeight: maxHeight + "px",
-      display: "flex", flexDirection: "column", pointerEvents: "auto",
+      position: "absolute", left: dock.left + "px", top: dock.top + "px", width: width + "px", height: pillH + "px",
+      border: "2rem solid #4CB3E6", backgroundColor: "rgba(76,179,230,0.25)", borderRadius: "4rem", pointerEvents: "none",
     },
-  },
-  notice ? h(Toast, notice) : toast ? h(Toast, toast) : null,
-  s.collapsed ? null : h(Header, null),
-  h("div", { className: cls.panelTheme.content, style: { display: "flex", flexDirection: "column", minHeight: 0, flex: "0 1 auto" } },
-    s.collapsed ? null : h("div", { style: { flex: "0 1 auto", minHeight: 0, overflowY: "auto", padding: "0 10rem 8rem 10rem" } },
-      h(FormatTabs, null),
-      h(NameRow, null),
-      h(OverlayRows, null)),
-    h("div", { style: { borderTop: s.collapsed ? "none" : "1rem solid #4c5766" } }, h(BottomRow, { server }))));
+  }) : null;
+
+  return h(React.Fragment, null,
+    dockSpot,
+    h("div", {
+      className: cx(cls.panel.panel),
+      onMouseDown: (e) => e.stopPropagation(),
+      style: { position: "absolute", left: pill.left + "px", width: width + "px", display: "flex", flexDirection: "column", pointerEvents: "auto", ...style },
+    }, parts));
 }
 
 // ---------------------------------------------------------------- overlays (drawn in full in piece 5)
@@ -735,10 +828,14 @@ function Root() {
     const patch = { uiRestored: true };
     try {
       const u = server.ui ? JSON.parse(server.ui) || {} : {};
-      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, panel, modshotAsked, ...extra } = u;
+      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, ...extra } = u;
       patch.uiExtra = extra; // e.g. 0.x's maxDetail and recentColours, kept for later phases
       if (typeof open === "boolean") patch.open = open;
       if (typeof collapsed === "boolean") patch.collapsed = collapsed;
+      if (dock && typeof dock === "object") {
+        if (typeof dock.docked === "boolean") patch.docked = dock.docked;
+        if (typeof dock.x === "number" && typeof dock.y === "number") patch.undockedPos = { x: clamp(dock.x, 0, 1), y: clamp(dock.y, 0, 1) };
+      }
       if (FORMATS.some((f) => f.key === format)) patch.format = format;
       if (typeof thumbCropX === "number") patch.thumbCropX = clamp(thumbCropX, 0, 1 - THUMB_W);
       if (overlays && typeof overlays === "object") {
