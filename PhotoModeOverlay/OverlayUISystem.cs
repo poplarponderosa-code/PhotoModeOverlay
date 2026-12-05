@@ -72,7 +72,6 @@ namespace PhotoModeOverlay
             AddBinding(new TriggerBinding<string>(kGroup, "browse", path => { Log("browse", path); OnBrowse(path); }));
             AddBinding(new TriggerBinding<string>(kGroup, "createFolder", json => { Log("createFolder", json); OnCreateFolder(json); }));
             AddBinding(new TriggerBinding<string>(kGroup, "setActive", v => SetHotkeysActive(v == "1")));
-            AddBinding(new TriggerBinding<string>(kGroup, "setCaptureMode", json => { Log("setCaptureMode", json); OnSetCaptureMode(json); }));
             Refresh();
         }
 
@@ -142,8 +141,6 @@ namespace PhotoModeOverlay
             s["messageId"] = (double)m_MessageId;
             s["version"] = Storage.AppVersion;
             s["locationsFile"] = Storage.LocationsFile;
-            s["saveLayout"] = SaveLayoutFile;
-            s["saveFinished"] = SaveFinishedImage;
             s["hotkeysInGame"] = Mod.Settings != null && Mod.Settings.AreKeysRegistered();
             m_State.Update(MiniJson.Serialize(s, false));
         }
@@ -229,9 +226,10 @@ namespace PhotoModeOverlay
             }
             catch (Exception e) { SetMessage("The layout couldn't be read: " + e.Message, "error"); return; }
 
+            // The Name field is optional: left blank, it's dropped from the file name.
             string displayName = Str(payload, "name").Trim();
             string clean = Storage.CleanName(displayName);
-            if (clean.Length == 0) { SetMessage("Enter a name for this capture first.", "needName"); return; }
+            string format = Storage.FormatKey(layout.GetString("format"));
 
             bool maxDetail = false;
             float wait = 3f;
@@ -255,8 +253,6 @@ namespace PhotoModeOverlay
                 };
             }
 
-            bool saveLayout = SaveLayoutFile;
-            bool saveFinished = SaveFinishedImage;
             string dir = m_Locations.ScreenshotsDir;
             string gameDir = Storage.DefaultScreenshotsDir; // where the game's own photo mode pictures go
             CaptureRunner.Instance.Capture(
@@ -265,47 +261,23 @@ namespace PhotoModeOverlay
                 wait,
                 // The panel hides everything of ours, then presses the game's "take picture" button.
                 pressShutter: () => SendShutter("shot"),
-                // Finished image: the panel shows only the text and images, then the screen is rendered.
-                finalPose: saveFinished ? () => SendShutter("final") : (Action)null,
                 endPose: () => SendShutter("done"),
-                onFile: (gamePath, finalTex) =>
+                onFile: gamePath =>
                 {
-                    var saved = new List<string>();
                     try
                     {
                         Directory.CreateDirectory(dir);
+                        // The clean shot is always the full 16:9 frame, even for Thumb: the crop lives in the layout.
                         byte[] png = CaptureRunner.CropTo16x9Png(gamePath, out int width, out int height);
-                        int n = Storage.ReserveCaptureNumber(dir, clean);
-                        string baseName = $"{Storage.CapturePrefix}{clean}_{n}";
+                        string baseName = Storage.ShotBaseName(dir, format, clean, DateTime.Now);
 
-                        // 1. Clean shot, written as .png.tmp then renamed: any YTShot_*.png is always complete.
+                        // 1. Clean shot, written as .png.tmp then renamed: any Shot_*.png is always complete.
                         Storage.WriteBytesSafely(Path.Combine(dir, baseName + ".png"), png);
 
-                        // 2. Finished image (optional), same safe write.
-                        if (finalTex != null)
-                        {
-                            Storage.WriteBytesSafely(Path.Combine(dir, baseName + "_final.png"), finalTex.EncodeToPNG());
-                            saved.Add("finished image");
-                        }
-                        else if (saveFinished) Mod.log.Warn("Finished image was on but nothing was rendered.");
-
-                        // 3. Layout file (optional), always last.
-                        if (saveLayout)
-                        {
-                            layout["format_version"] = (double)Storage.FormatVersion;
-                            layout["created_by"] = Storage.CreatedBy;
-                            layout["map_name"] = displayName;
-                            var image = new JsonObject();
-                            image["file"] = baseName + ".png";
-                            image["width"] = (double)width;
-                            image["height"] = (double)height;
-                            layout["image"] = image;
-                            if (layout.GetArray("layers") is List<object> layers)
-                                foreach (var l in layers)
-                                    if (l is JsonObject layer && layer.GetBool("follow_name")) layer["text"] = displayName;
-                            Storage.WriteTextSafely(Path.Combine(dir, baseName + ".json"), MiniJson.Serialize(layout));
-                            saved.Add("layout");
-                        }
+                        // 2. Layout file (format_version 2), always saved, always last.
+                        //    Starts from what the panel sent, so fields we don't know are kept.
+                        Storage.WriteTextSafely(Path.Combine(dir, baseName + ".json"),
+                            MiniJson.Serialize(BuildLayoutFile(layout, format, displayName, baseName + ".png", width, height)));
 
                         // The game's own copy (and its .cid file) would be a duplicate of the clean shot.
                         if (!(Mod.Settings?.KeepGameCopy ?? false))
@@ -317,8 +289,8 @@ namespace PhotoModeOverlay
                             }
                         }
 
-                        Mod.log.Info($"Captured {baseName} ({width}x{height}) from {Path.GetFileName(gamePath)}" + (saved.Count > 0 ? " + " + string.Join(", ", saved) : ""));
-                        SetMessage($"Saved {baseName} ({width} × {height})" + (saved.Count > 0 ? " + " + string.Join(" + ", saved) : "") + (maxDetail ? " · " + detailInfo : ""), "ok", false);
+                        Mod.log.Info($"Captured {baseName} ({width}x{height}) from {Path.GetFileName(gamePath)}");
+                        SetMessage($"Saved {baseName} ({width} × {height})" + (maxDetail ? " · " + detailInfo : ""), "ok", false);
                     }
                     catch (Exception e)
                     {
@@ -327,7 +299,6 @@ namespace PhotoModeOverlay
                     }
                     finally
                     {
-                        if (finalTex != null) UnityEngine.Object.Destroy(finalTex);
                         Publish();
                     }
                 },
@@ -335,39 +306,61 @@ namespace PhotoModeOverlay
             Publish(); // shows "Capturing…"
         }
 
+        /// <summary>
+        /// The layout file, format_version 2 (docs/SHARED-FORMATS.md). Fixed fields first, in the order of
+        /// the examples, then format, crop, overlays and layers, then anything else the panel sent.
+        /// </summary>
+        private static JsonObject BuildLayoutFile(JsonObject fromPanel, string format, string displayName, string imageFile, int width, int height)
+        {
+            var o = new JsonObject();
+            o["format_version"] = (double)Storage.LayoutFormatVersion;
+            o["created_by"] = Storage.CreatedBy;
+            o["map_name"] = displayName; // the Name field; may be ""
+            var image = new JsonObject();
+            image["file"] = imageFile;
+            image["width"] = (double)width;
+            image["height"] = (double)height;
+            o["image"] = image;
+            o["preset"] = fromPanel.GetString("preset");
+            o["format"] = format;
+            o["crop"] = CleanCrop(fromPanel.GetObject("crop"), format);
+            o["overlays"] = fromPanel.GetObject("overlays") ?? new JsonObject();
+            var layers = fromPanel.GetArray("layers") ?? new List<object>();
+            foreach (var l in layers)
+                if (l is JsonObject layer && layer.GetBool("follow_name")) layer["text"] = displayName;
+            o["layers"] = layers;
+
+            // Keep anything else (unknown fields), but never a format-1 "guides" object: "overlays" replaces it.
+            foreach (var key in fromPanel.Keys)
+                if (!o.Has(key) && key != "guides") o[key] = fromPanel[key];
+            return o;
+        }
+
+        /// <summary>Preview and YouTube are always the whole frame; Thumb is 0.5625 wide (a square in 16:9), full height.</summary>
+        private static JsonObject CleanCrop(JsonObject crop, string format)
+        {
+            var c = new JsonObject();
+            if (format == "thumb")
+            {
+                const double w = 9.0 / 16.0;
+                double x = crop?.GetNumber("x", (1 - w) / 2) ?? (1 - w) / 2;
+                if (double.IsNaN(x)) x = (1 - w) / 2;
+                c["x"] = Math.Round(Math.Max(0, Math.Min(1 - w, x)), 5);
+                c["y"] = 0.0;
+                c["w"] = w;
+                c["h"] = 1.0;
+            }
+            else
+            {
+                c["x"] = 0.0; c["y"] = 0.0; c["w"] = 1.0; c["h"] = 1.0;
+            }
+            return c;
+        }
+
         private void SendShutter(string stage)
         {
             m_ShutterCount++;
             m_Shutter.Update(stage + ":" + m_ShutterCount);
-        }
-
-        // ---------- What a capture saves (Options → Capture, or the panel's first-capture question) ----------
-
-        private static bool s_FallbackSaveLayout = true, s_FallbackSaveFinished;
-
-        private static bool SaveLayoutFile => Mod.Settings?.SaveLayoutFile ?? s_FallbackSaveLayout;
-        private static bool SaveFinishedImage => Mod.Settings?.SaveFinishedImage ?? s_FallbackSaveFinished;
-
-        private void OnSetCaptureMode(string json)
-        {
-            try
-            {
-                var o = MiniJson.ParseObject(json);
-                bool layoutOn = o.GetBool("saveLayout", true), finishedOn = o.GetBool("saveFinished");
-                if (Mod.Settings != null)
-                {
-                    Mod.Settings.SaveLayoutFile = layoutOn;
-                    Mod.Settings.SaveFinishedImage = finishedOn;
-                    Mod.Settings.ApplyAndSave();
-                }
-                else
-                {
-                    s_FallbackSaveLayout = layoutOn;
-                    s_FallbackSaveFinished = finishedOn;
-                }
-            }
-            catch (Exception e) { Mod.log.Warn("Couldn't set capture mode: " + e.Message); }
-            Publish();
         }
 
         // ---------- Folder browser ----------

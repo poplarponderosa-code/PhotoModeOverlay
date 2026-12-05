@@ -13,7 +13,8 @@ namespace PhotoModeOverlay
     ///
     /// Sequence: optional max detail → wait → ask the panel to press the game's "take picture"
     /// button → watch the game's Screenshots folder for the new file → hand it back for cropping
-    /// and saving → always restore detail.
+    /// and saving → always restore detail. Nothing here renders the camera: that would include
+    /// the game's UI (and our overlays).
     /// </summary>
     public sealed class CaptureRunner : MonoBehaviour
     {
@@ -40,25 +41,22 @@ namespace PhotoModeOverlay
         /// <summary>Stops a capture that is waiting for the game's file (e.g. the button wasn't found).</summary>
         public void Cancel(string reason) { if (Busy) m_CancelReason = reason; }
 
-        /// <param name="finalPose">If not null: after the game's picture, ask the panel to show only the
-        /// text and images (no guides or panels), then render the screen for the finished image.</param>
-        /// <param name="endPose">Puts the panel back after the finished image.</param>
+        /// <param name="endPose">Puts the panel back if the capture fails.</param>
         public void Capture(string gameShotsDir, Func<Action> prepare, float waitSeconds, Action pressShutter,
-            Action finalPose, Action endPose, Action<string, Texture2D> onFile, Action<string> onFailed)
+            Action endPose, Action<string> onFile, Action<string> onFailed)
         {
             if (Busy) { onFailed("A capture is already running."); return; }
             Busy = true;
             m_CancelReason = null;
-            StartCoroutine(Run(gameShotsDir, prepare, waitSeconds, pressShutter, finalPose, endPose, onFile, onFailed));
+            StartCoroutine(Run(gameShotsDir, prepare, waitSeconds, pressShutter, endPose, onFile, onFailed));
         }
 
         private IEnumerator Run(string dir, Func<Action> prepare, float waitSeconds, Action pressShutter,
-            Action finalPose, Action endPose, Action<string, Texture2D> onFile, Action<string> onFailed)
+            Action endPose, Action<string> onFile, Action<string> onFailed)
         {
             Action undo = null;
             string found = null;
             string error = null;
-            Texture2D finalTex = null;
             try
             {
                 try { undo = prepare?.Invoke(); }
@@ -94,16 +92,6 @@ namespace PhotoModeOverlay
                 if (found == null)
                     error = m_CancelReason ?? $"The game's screenshot didn't appear in {dir} within {kTimeoutSeconds:0} seconds.";
 
-                // Finished image: the screen with only our text and images showing.
-                if (found != null && finalPose != null)
-                {
-                    finalPose();
-                    yield return new WaitForSecondsRealtime(0.4f); // let the panel redraw
-                    yield return new WaitForEndOfFrame();
-                    try { finalTex = RenderScreen(); }
-                    catch (Exception e) { Mod.log.Error("Finished image failed: " + e); }
-                    try { endPose?.Invoke(); } catch (Exception e) { Mod.log.Warn("Restoring the panel failed: " + e.Message); }
-                }
             }
             finally
             {
@@ -111,7 +99,7 @@ namespace PhotoModeOverlay
                 Busy = false;
             }
 
-            if (found != null) onFile(found, finalTex);
+            if (found != null) onFile(found);
             else
             {
                 try { endPose?.Invoke(); } catch { /* best effort */ }
@@ -137,12 +125,17 @@ namespace PhotoModeOverlay
             try
             {
                 return Images(dir)
-                    .Where(f => !before.Contains(f) && !Path.GetFileName(f).StartsWith(Storage.CapturePrefix, StringComparison.OrdinalIgnoreCase))
+                    .Where(f => !before.Contains(f) && !IsOurs(Path.GetFileName(f)))
                     .OrderByDescending(f => File.GetLastWriteTimeUtc(f))
                     .FirstOrDefault();
             }
             catch { return null; }
         }
+
+        /// <summary>Our own captures (Shot_… and 0.x YTShot_…) are never the game's picture.</summary>
+        private static bool IsOurs(string fileName) =>
+            fileName.StartsWith(Storage.CapturePrefix, StringComparison.OrdinalIgnoreCase)
+            || fileName.StartsWith(Storage.OldCapturePrefix, StringComparison.OrdinalIgnoreCase);
 
         private static long SizeOf(string path)
         {
@@ -153,50 +146,6 @@ namespace PhotoModeOverlay
         {
             try { using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) return true; }
             catch { return false; }
-        }
-
-        private static Camera FindGameCamera()
-        {
-            var cam = Camera.main;
-            if (cam != null && cam.isActiveAndEnabled) return cam;
-            Camera best = null;
-            foreach (var c in Camera.allCameras)
-            {
-                if (!c.isActiveAndEnabled || c.targetTexture != null) continue;
-                if (best == null || c.depth > best.depth) best = c;
-            }
-            return best;
-        }
-
-        /// <summary>
-        /// Renders the game camera, which also draws the game's UI (and so our text and images),
-        /// at screen size, cropped to the centred 16:9 frame. Used for the finished image.
-        /// </summary>
-        private static Texture2D RenderScreen()
-        {
-            var cam = FindGameCamera();
-            if (cam == null) throw new InvalidOperationException("Couldn't find the game camera.");
-            int sw = Screen.width, sh = Screen.height;
-            RectInt frame = Frame16x9(sw, sh);
-            var rt = RenderTexture.GetTemporary(sw, sh, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-            var previousTarget = cam.targetTexture;
-            var previousActive = RenderTexture.active;
-            try
-            {
-                cam.targetTexture = rt;
-                cam.Render();
-                RenderTexture.active = rt;
-                var tex = new Texture2D(frame.width, frame.height, TextureFormat.RGB24, false);
-                tex.ReadPixels(new Rect(frame.x, frame.y, frame.width, frame.height), 0, 0);
-                tex.Apply();
-                return tex;
-            }
-            finally
-            {
-                cam.targetTexture = previousTarget;
-                RenderTexture.active = previousActive;
-                RenderTexture.ReleaseTemporary(rt);
-            }
         }
 
         /// <summary>The centred 16:9 rectangle inside an image of this size.</summary>

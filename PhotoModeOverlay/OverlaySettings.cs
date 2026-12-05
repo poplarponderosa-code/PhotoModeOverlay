@@ -92,12 +92,6 @@ namespace PhotoModeOverlay
         // ---------- Capture ----------
 
         [SettingsUISection(kSection, kCaptureGroup)]
-        public bool SaveLayoutFile { get; set; } = true;
-
-        [SettingsUISection(kSection, kCaptureGroup)]
-        public bool SaveFinishedImage { get; set; }
-
-        [SettingsUISection(kSection, kCaptureGroup)]
         public bool KeepGameCopy { get; set; }
 
         // ---------- Hotkeys ----------
@@ -127,8 +121,6 @@ namespace PhotoModeOverlay
 
         public override void SetDefaults()
         {
-            SaveLayoutFile = true;
-            SaveFinishedImage = false;
             KeepGameCopy = false;
         }
 
@@ -189,7 +181,7 @@ namespace PhotoModeOverlay
 
                 { s.GetOptionGroupLocaleID(OverlaySettings.kFoldersGroup), "Folders" },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.ScreenshotsFolder)), "Screenshots folder" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.ScreenshotsFolder)), "Where captures (YTShot_… files) are saved. Paste a folder that exists; it's saved as soon as it's valid. ~ means your user folder. ModShot uses the same folder." },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.ScreenshotsFolder)), "Where captures (Shot_… files) are saved. Paste a folder that exists; it's saved as soon as it's valid. ~ means your user folder. ModShot uses the same folder." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.OpenScreenshotsFolder)), "Open screenshots folder" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.OpenScreenshotsFolder)), "Open the screenshots folder in File Explorer." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.DataFolder)), "Data folder" },
@@ -201,16 +193,12 @@ namespace PhotoModeOverlay
                 { s.GetOptionWarningLocaleID(nameof(OverlaySettings.ResetFolders)), "Reset both folders to the defaults?" },
 
                 { s.GetOptionGroupLocaleID(OverlaySettings.kCaptureGroup), "Capture" },
-                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.SaveLayoutFile)), "Save layout file for ModShot" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.SaveLayoutFile)), "Also save YTShot_….json describing your text and images. ModShot (a free Windows app) uses it to make the final thumbnail with real Windows fonts. Turn off if you don't use ModShot." },
-                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.SaveFinishedImage)), "Save a finished image" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.SaveFinishedImage)), "Also save YTShot_…_final.png with your text and images drawn in, as they look on screen (in the game's font). Useful if you don't use ModShot." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.KeepGameCopy)), "Keep the game's own copy" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.KeepGameCopy)), "Captures use the game's photo mode picture. When this is off, the game's file (and its .cid file) is removed after it's been saved as YTShot_…, so there's no duplicate." },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.KeepGameCopy)), "Captures use the game's photo mode picture. When this is off, the game's file (and its .cid file) is removed after it's been saved as Shot_…, so there's no duplicate." },
 
                 { s.GetOptionGroupLocaleID(OverlaySettings.kKeysGroup), "Hotkeys (work while the Photo Mode Overlay panel is open in photo mode)" },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.CaptureBinding)), "Capture" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.CaptureBinding)), "Save the clean shot and layout file." },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.CaptureBinding)), "Take a picture: saves the clean shot and its layout file." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.HidePanelBinding)), "Hide / show panel" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.HidePanelBinding)), "Hide the panel to see the whole frame. Text, images and guides stay." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.GuidesBinding)), "Guides on / off" },

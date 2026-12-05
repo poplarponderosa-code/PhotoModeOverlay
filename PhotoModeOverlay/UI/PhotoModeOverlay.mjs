@@ -49,9 +49,8 @@ const store = {
     uiRestored: false,
     hotkeysInGame: false,
     capturing: false,        // true while the game takes its picture: our overlay and panel get out of the way
-    finalPose: false,        // true while the finished image is drawn: only text and images show
-    modshotAsked: false,     // the first-capture "Do you use ModShot?" question has been answered
-    askModShot: false,       // the question is showing now
+    format: "youtube",       // "thumb" | "preview" | "youtube" (first run: YouTube 16:9)
+    thumbCropX: 0.21875,     // left edge of the Thumb crop, fraction of the 16:9 frame (centred)
     recentColours: [],
     photoPanelHidden: false, // the game's own photo mode panel, hidden from our panel
   },
@@ -157,10 +156,58 @@ function layoutForSave() {
   return lay;
 }
 
+const FORMATS = [
+  { key: "thumb", label: "Thumb 1:1" },
+  { key: "preview", label: "Preview 16:9" },
+  { key: "youtube", label: "YouTube 16:9" },
+];
+const THUMB_W = 9 / 16; // a square inside the 16:9 frame
+
+/** The format's crop, as fractions of the clean 16:9 frame (docs/SHARED-FORMATS.md). */
+function cropFor(format, thumbCropX) {
+  if (format === "thumb") return { x: round(clamp(thumbCropX, 0, 1 - THUMB_W), 5), y: 0, w: THUMB_W, h: 1 };
+  return { x: 0, y: 0, w: 1, h: 1 };
+}
+
+/** The overlays object for the layout file. Rows that don't apply to the format are left out. */
+function overlaysFor(format, g) {
+  const o = {
+    // The shared doc names the guide type ("thirds"); "none" records the Guides switch being off.
+    guides: g.thirds ? "thirds" : "none",
+    margins: !!g.safe_margin,
+    margin_pct: g.safe_margin_pct == null ? 5 : g.safe_margin_pct,
+  };
+  if (format === "thumb") { o.crop_tint = true; o.crop_tint_opacity = 0.6; }
+  o.logo_text = true;
+  if (format === "youtube") o.timestamp_zone = !!g.timestamp_zone;
+  if (format === "thumb") o.pdx_badge = true;
+  if (format === "preview") o.loading_screen = false;
+  return o;
+}
+
+/** Layers are relative to the crop in the layout file: x, y as fractions of the crop; image width of the crop's width. */
+function layerToCrop(l, crop) {
+  const c = clone(l);
+  c.x = round((l.x - crop.x) / crop.w);
+  c.y = round((l.y - crop.y) / crop.h);
+  if (c.type === "image" && typeof l.width === "number") c.width = round(l.width / crop.w);
+  return c; // lengths (size, outline, shadow) are fractions of height, and the crop is full height
+}
+
+/** What the panel sends with a capture; the C# side adds format_version, created_by, image and map_name. */
+function captureLayout() {
+  const s = store.s;
+  const lay = layoutForSave();
+  const crop = cropFor(s.format, s.thumbCropX);
+  const out = { ...lay, format: s.format, crop, overlays: overlaysFor(s.format, lay.guides || DEFAULT_GUIDES) };
+  delete out.guides; // format 1 only
+  out.layers = (lay.layers || []).map((l) => layerToCrop(l, crop));
+  return out;
+}
+
 function capture() {
   const s = store.s;
-  if (!s.modshotAsked) { store.set({ askModShot: true, panelHidden: false }); return; }
-  api.trigger(G, "capture", JSON.stringify({ name: s.mapName, layout: layoutForSave(), options: { maxDetail: s.maxDetail, waitSeconds: s.waitSeconds } }));
+  api.trigger(G, "capture", JSON.stringify({ name: s.mapName, layout: captureLayout(), options: { maxDetail: s.maxDetail, waitSeconds: s.waitSeconds } }));
 }
 
 // Save the working layout (debounced) so everything is remembered between sessions.
@@ -230,7 +277,7 @@ function scheduleUiSave() {
   if (uiTimer) clearTimeout(uiTimer);
   uiTimer = setTimeout(() => {
     const s = store.s;
-    api.trigger(G, "saveUi", JSON.stringify({ format_version: 1, panel: s.panelPos, maxDetail: s.maxDetail, waitSeconds: s.waitSeconds, modshotAsked: s.modshotAsked, recentColours: s.recentColours }));
+    api.trigger(G, "saveUi", JSON.stringify({ format_version: 1, panel: s.panelPos, format: s.format, thumbCropX: s.thumbCropX, maxDetail: s.maxDetail, waitSeconds: s.waitSeconds, recentColours: s.recentColours }));
   }, 400);
 }
 
@@ -812,34 +859,6 @@ function LayersSection({ server }) {
     picking ? h(ImagePicker, { server, onPick: (f) => { setLayout((lay) => { lay.layers.push(newImageLayer(f)); return lay; }); store.set({ selected: store.s.layout.layers.length - 1 }); setPicking(false); } }) : null);
 }
 
-// Fill in once ModShot has a public page (GitHub or website).
-const MODSHOT_WHERE = "ModShot is coming soon.";
-
-/** Asked once, on the first capture: what should a capture save? */
-function ModShotQuestion() {
-  const choose = (saveLayout, saveFinished) => {
-    api.trigger(G, "setCaptureMode", JSON.stringify({ saveLayout, saveFinished }));
-    store.set({ modshotAsked: true, askModShot: false });
-    scheduleUiSave();
-    setTimeout(capture, 50); // carry on with the capture that was asked for
-  };
-  const choice = (title, detail, onClick, primary) => h("button", {
-    onClick,
-    style: { display: "block", width: "100%", textAlign: "left", padding: "10rem 12rem", marginBottom: "8rem", borderRadius: "6rem", cursor: "pointer",
-      background: primary ? C.sel : "rgba(42,53,66,1)", border: `1rem solid ${primary ? C.accent : C.line}`, color: C.text },
-  }, h("div", { style: { fontWeight: "bold", fontSize: "14rem", marginBottom: "3rem" } }, title), h("div", { style: { ...st.small } }, detail));
-  return h("div", null,
-    h("div", { style: { fontSize: "16rem", fontWeight: "bold", marginBottom: "8rem" } }, "Do you use ModShot?"),
-    h("div", { style: { fontSize: "13rem", color: C.text, marginBottom: "6rem", lineHeight: "1.4" } },
-      "ModShot is a free Windows app that turns these captures into finished YouTube thumbnails, using your real Windows fonts. It reads a small layout file saved next to each shot."),
-    h("div", { style: { ...st.small, marginBottom: "12rem" } }, MODSHOT_WHERE),
-    choice("Yes, I use ModShot", "Save the clean shot and a layout file. Finish the thumbnail in ModShot.", () => choose(true, false), true),
-    choice("No, just save images", "Save the clean shot and a finished image with your text and images drawn in (in the game's font).", () => choose(false, true)),
-    choice("Both", "Save the clean shot, the layout file and a finished image.", () => choose(true, true)),
-    h("div", { style: { ...st.small, marginTop: "4rem" } }, "You can change this any time in Options → Photo Mode Overlay → Capture."),
-    h(Btn, { style: { marginTop: "8rem" }, onClick: () => store.set({ askModShot: false }) }, "Cancel"));
-}
-
 function GuidesSection() {
   const s = useStore();
   const g = s.layout.guides || DEFAULT_GUIDES;
@@ -859,15 +878,10 @@ function GuidesSection() {
 function Panel({ server }) {
   const s = useStore();
   const nameRef = React.useRef(null);
-  const [needName, setNeedName] = React.useState(false);
   const [shownMessageId, setShownMessageId] = React.useState(-1);
 
   React.useEffect(() => {
     if (server.messageKind === "foldersSaved" && server.messageId !== shownMessageId) store.set({ editFolders: false });
-    if (server.messageKind === "needName" && server.messageId !== shownMessageId) {
-      setNeedName(true);
-      if (nameRef.current) nameRef.current.focus();
-    }
     setShownMessageId(server.messageId);
   }, [server.messageId]);
 
@@ -914,26 +928,24 @@ function Panel({ server }) {
       h("div", { style: scrollStyle }, notConnected, h(SetupView, { server, editing: !server.setupNeeded })));
   }
 
-  if (s.askModShot) {
-    return h("div", { "data-pmo-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() }, header,
-      h("div", { style: scrollStyle }, notConnected, h(ModShotQuestion, null)));
-  }
-
   const sel = s.selected >= 0 ? s.layout.layers[s.selected] : null;
-  const msgColour = server.messageKind === "error" || server.messageKind === "needName" ? C.bad : server.messageKind === "ok" ? C.ok : C.dim;
+  const msgColour = server.messageKind === "error" ? C.bad : server.messageKind === "ok" ? C.ok : C.dim;
 
   return h("div", { "data-pmo-keep": "1", style: panelStyle, onMouseDown: (e) => e.stopPropagation() },
     header,
     h("div", { style: scrollStyle },
     notConnected,
     h("div", { style: st.row },
+      h("span", { style: st.label }, "Format"),
+      FORMATS.map((f) => h(Btn, { key: f.key, on: s.format === f.key, onClick: () => { store.set({ format: f.key }); scheduleUiSave(); } }, f.label))),
+    h("div", { style: st.row },
       h("span", { style: st.label }, "Name"),
       h("input", {
-        ref: nameRef, placeholder: "Map or video name", value: s.mapName,
-        style: { ...st.input, border: `1rem solid ${needName ? C.bad : C.line}` },
-        onChange: (e) => { setNeedName(false); store.set({ mapName: e.target.value }); },
+        ref: nameRef, placeholder: "Optional: map, asset or video", value: s.mapName,
+        style: st.input,
+        onChange: (e) => store.set({ mapName: e.target.value }),
       })),
-    h("div", { style: { ...st.small, marginBottom: "6rem", paddingLeft: "72rem" } }, "Used for the file name and any text set to “Use capture name”."),
+    h("div", { style: { ...st.small, marginBottom: "6rem", paddingLeft: "72rem" } }, "Goes into the file name and any text set to “Use capture name”."),
     h(PresetsSection, { server }),
     h(LayersSection, { server }),
     sel ? h("div", { style: { borderTop: `1rem solid ${C.line}`, paddingTop: "8rem", marginTop: "4rem" } },
@@ -942,7 +954,7 @@ function Panel({ server }) {
     h(GuidesSection, null),
     h("div", { style: st.sec }, h("span", null, "Capture")),
     h("div", { style: { ...st.small, marginBottom: "6rem" } },
-      "Saves: clean shot" + (server.saveLayout ? " + layout file (ModShot)" : "") + (server.saveFinished ? " + finished image" : "") + ". Change in Options."),
+      "Saves the clean 16:9 shot and its layout file (Shot_…)."),
     h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap" } },
       h(Toggle, { on: s.maxDetail, onClick: () => { store.set({ maxDetail: !s.maxDetail }); scheduleUiSave(); } }, "Max detail (LODs off)"),
       s.maxDetail ? h("span", { style: { ...st.small, margin: "0 4rem 4rem 4rem" } }, "wait") : null,
@@ -1053,7 +1065,8 @@ function Root() {
       if (u.panel && typeof u.panel.x === "number") patch.panelPos = u.panel;
       if (typeof u.maxDetail === "boolean") patch.maxDetail = u.maxDetail;
       if (typeof u.waitSeconds === "number") patch.waitSeconds = clamp(u.waitSeconds, 1, 15);
-      if (typeof u.modshotAsked === "boolean") patch.modshotAsked = u.modshotAsked;
+      if (FORMATS.some((f) => f.key === u.format)) patch.format = u.format;
+      if (typeof u.thumbCropX === "number") patch.thumbCropX = clamp(u.thumbCropX, 0, 1 - THUMB_W);
       if (Array.isArray(u.recentColours)) patch.recentColours = u.recentColours.filter((c) => /^#[0-9A-F]{6}$/i.test(c)).slice(0, 8);
     } catch (e) { /* defaults */ }
     store.set(patch);
@@ -1066,32 +1079,22 @@ function Root() {
     const stage = shutter.split(":")[0];
     if (stage === "shot") {
       // Hide everything of ours, then press the game's "take picture".
-      store.set({ capturing: true, finalPose: false });
+      store.set({ capturing: true });
       setTimeout(() => {
         if (!pressGameShutter()) {
           store.set({ capturing: false });
           api.trigger(G, "shutterFailed", "Couldn't find the game's take-picture button.");
         }
       }, 150);
-    } else if (stage === "final") {
-      // Finished image: show only the text and images; hide the game's photo mode panel too.
-      store.s.photoPanelWasHidden = store.s.photoPanelHidden;
-      setPhotoPanelHidden(true);
-      store.set({ capturing: false, finalPose: true });
     } else if (stage === "done") {
-      if (store.s.finalPose && !store.s.photoPanelWasHidden) setPhotoPanelHidden(false);
-      store.set({ capturing: false, finalPose: false });
+      store.set({ capturing: false });
     }
   }, [shutter]);
   React.useEffect(() => {
-    if (!server.busy && (store.s.capturing || store.s.finalPose)) {
-      if (store.s.finalPose && !store.s.photoPanelWasHidden) setPhotoPanelHidden(false);
-      store.set({ capturing: false, finalPose: false });
-    }
+    if (!server.busy && store.s.capturing) store.set({ capturing: false });
   }, [server.busy]);
 
   if (!s.inPhotoMode || !s.open || s.capturing) return null;
-  if (s.finalPose) return h(Overlay, { server, finalPose: true });
   return h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" } },
     h(Overlay, { server }),
     h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, zIndex: 100, pointerEvents: "none" } }, h(Panel, { server })));

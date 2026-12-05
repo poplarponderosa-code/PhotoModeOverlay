@@ -15,10 +15,14 @@ namespace PhotoModeOverlay
     /// </summary>
     public static class Storage
     {
+        /// <summary>format_version for locations.json and presets.</summary>
         public const int FormatVersion = 1;
+        /// <summary>format_version for capture layout files (Shot_…json).</summary>
+        public const int LayoutFormatVersion = 2;
         public const string FolderName = "Photo Mode Overlay"; // fixed, even if the display name changes
         public const string OldFolderName = "Video Thumbnail Overlay"; // 0.x folders, moved across once (see MoveOldFoldersOnce)
-        public const string CapturePrefix = "YTShot_";
+        public const string CapturePrefix = "Shot_";
+        public const string OldCapturePrefix = "YTShot_";
 
         public static string AppVersion = "2.0.0";
         public static string CreatedBy => "Photo Mode Overlay " + AppVersion;
@@ -33,7 +37,6 @@ namespace PhotoModeOverlay
         public static string OldDefaultDataDir =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), OldFolderName);
         public static string LocationsFile => Path.Combine(ModsDataDir, "locations.json");
-        public static string NumbersFile => Path.Combine(ModsDataDir, "capture_numbers.json");
         public static string WorkingLayoutFile => Path.Combine(ModsDataDir, "current_layout.json");
         public static string UiSettingsFile => Path.Combine(ModsDataDir, "ui_settings.json");
 
@@ -328,67 +331,54 @@ namespace PhotoModeOverlay
             return sb.ToString().Trim().TrimEnd('.').Trim();
         }
 
-        // ---------- Capture numbers (never reused) ----------
+        // ---------- Shot_ names (shared formats, format version 2 → Names) ----------
+
+        /// <summary>The file-name part for a format: "thumb" → "Thumb", "preview" → "Preview", anything else → "YouTube".</summary>
+        public static string FormatPart(string format)
+        {
+            switch ((format ?? "").ToLowerInvariant())
+            {
+                case "thumb": return "Thumb";
+                case "preview": return "Preview";
+                default: return "YouTube";
+            }
+        }
+
+        /// <summary>The layout's format value for a file-name part ("Thumb" → "thumb").</summary>
+        public static string FormatKey(string format)
+        {
+            switch ((format ?? "").ToLowerInvariant())
+            {
+                case "thumb": return "thumb";
+                case "preview": return "preview";
+                default: return "youtube";
+            }
+        }
 
         /// <summary>
-        /// Next number for this map name: one more than the highest of the remembered number
-        /// and any YTShot_&lt;name&gt;_&lt;n&gt; file in the screenshots folder.
+        /// Shot_&lt;Format&gt;_&lt;Name&gt;_&lt;YYYY-MM-DD&gt;_&lt;HHMMSS&gt;, without an extension. The name part is
+        /// dropped when blank. If any file of that capture already exists (clean shot, layout, rough preview
+        /// or cropped copy), _2, _3, … is added.
         /// </summary>
-        public static int ReserveCaptureNumber(string screenshotsDir, string cleanName)
+        public static string ShotBaseName(string screenshotsDir, string format, string cleanName, DateTime localTime)
         {
-            // Shared with ModShot ("Send to YouTube", "New shot from a screenshot"):
-            // {"format_version": 1, "maps": {"Fernie": 3}} — highest number per name, names compared without case.
-            // Re-read before writing, keep other maps and unknown fields, never write over a newer format.
-            JsonObject file = null;
-            bool canWrite = true;
-            try
-            {
-                if (File.Exists(NumbersFile)) file = MiniJson.ParseObject(File.ReadAllText(NumbersFile, Encoding.UTF8));
-            }
-            catch (Exception e) { Mod.log.Warn("capture_numbers.json unreadable, rebuilding: " + e.Message); }
-            file ??= new JsonObject();
-            if (file.GetNumber("format_version", FormatVersion) > FormatVersion)
-            {
-                canWrite = false;
-                Mod.log.Warn("capture_numbers.json is a newer format; numbering from the folder only and leaving the file alone.");
-            }
-            if (!file.Has("format_version")) file["format_version"] = (double)FormatVersion;
-            var maps = file.GetObject("maps") ?? new JsonObject();
-            file["maps"] = maps;
+            string name = $"{CapturePrefix}{FormatPart(format)}"
+                + (string.IsNullOrEmpty(cleanName) ? "" : "_" + cleanName)
+                + "_" + localTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                + "_" + localTime.ToString("HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            string candidate = name;
+            for (int n = 2; CaptureExists(screenshotsDir, candidate); n++) candidate = name + "_" + n;
+            return candidate;
+        }
 
-            // 0.1.x–0.2.x wrote {"numbers": {"lowercase name": n}}: fold those in once.
-            if (canWrite && file.GetObject("numbers") is JsonObject old)
+        private static bool CaptureExists(string dir, string baseName)
+        {
+            foreach (var suffix in new[] { ".png", ".json", "_preview.jpg", "_crop.png" })
             {
-                foreach (var k in old.Keys.ToList())
-                {
-                    string existing = maps.Keys.FirstOrDefault(m => string.Equals(m, k, StringComparison.OrdinalIgnoreCase));
-                    double v = old.GetNumber(k, 0);
-                    if (existing == null) maps[k] = v;
-                    else if (maps.GetNumber(existing, 0) < v) maps[existing] = v;
-                }
-                file.Remove("numbers");
+                string p = Path.Combine(dir, baseName + suffix);
+                if (File.Exists(p) || File.Exists(p + ".tmp")) return true;
             }
-
-            string key = maps.Keys.FirstOrDefault(m => string.Equals(m, cleanName, StringComparison.OrdinalIgnoreCase)) ?? cleanName;
-            int highest = (int)maps.GetNumber(key, 0);
-
-            var pattern = new Regex("^" + Regex.Escape(CapturePrefix + cleanName) + "_(\\d+)(_preview|_final)?\\.[^.]+$", RegexOptions.IgnoreCase);
-            if (Directory.Exists(screenshotsDir))
-            {
-                foreach (var path in Directory.GetFiles(screenshotsDir, CapturePrefix + "*"))
-                {
-                    var m = pattern.Match(Path.GetFileName(path));
-                    if (m.Success && int.TryParse(m.Groups[1].Value, out int n) && n > highest) highest = n;
-                }
-            }
-
-            int next = highest + 1;
-            if (canWrite)
-            {
-                maps[key] = (double)next;
-                WriteTextSafely(NumbersFile, MiniJson.Serialize(file));
-            }
-            return next;
+            return false;
         }
 
         /// <summary>Shows a path with the user's home folder as "~" (hides the Windows user name).</summary>
