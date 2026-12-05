@@ -718,48 +718,141 @@ function Panel({ server }) {
     }, parts));
 }
 
-// ---------------------------------------------------------------- overlays (drawn in full in piece 5)
+// ---------------------------------------------------------------- overlays
+
+// Zones as fractions of the crop (docs/SHARED-FORMATS.md; both apps draw them at exactly these sizes).
+const TIMESTAMP_ZONE = { w: 0.12, h: 0.12 };                 // YouTube: bottom-right
+const PDX_BADGE_ZONE = { w: 0.2, h: 0.2 };                   // Thumb: bottom-right
+const LOADING_ZONES = [                                        // Preview, for maps
+  { key: "logo", label: "Game logo", x0: 0.41, x1: 0.59, y0: 0.09, y1: 0.8 },
+  { key: "tips", label: "Tips", x0: 0.3, x1: 0.7, y0: 0.82, y1: 0.96 },
+];
+const CROP_TINT = "40,40,40";       // grey, with the panel's opacity
+const GUIDE_WHITE = "rgba(255,255,255,0.75)";
+const MARGIN_GREEN = "rgba(123,216,143,0.9)";
+
+function box(key, x, y, w, hh, style, children) {
+  return h("div", {
+    key,
+    style: { position: "absolute", left: Math.round(x) + "px", top: Math.round(y) + "px", width: Math.max(1, Math.round(w)) + "px", height: Math.max(1, Math.round(hh)) + "px", ...style },
+  }, children);
+}
+
+/** Thirds and margins, inside the crop (cw × ch, at 0,0). Dashed lines don't draw in Gameface: solid bars. */
+function GuideLines({ o, cw, ch }) {
+  const out = [];
+  if (o.guidesOn && o.guides === "thirds") {
+    for (const n of [1, 2]) {
+      out.push(box("v" + n, (cw * n) / 3 - 1, 0, 2, ch, { backgroundColor: GUIDE_WHITE }));
+      out.push(box("h" + n, 0, (ch * n) / 3 - 1, cw, 2, { backgroundColor: GUIDE_WHITE }));
+    }
+  }
+  if (o.margins) {
+    const p = o.margin_pct / 100, mx = cw * p, my = ch * p;
+    out.push(box("m1", mx, my, cw - 2 * mx, 2, { backgroundColor: MARGIN_GREEN }));
+    out.push(box("m2", mx, ch - my - 2, cw - 2 * mx, 2, { backgroundColor: MARGIN_GREEN }));
+    out.push(box("m3", mx, my, 2, ch - 2 * my, { backgroundColor: MARGIN_GREEN }));
+    out.push(box("m4", cw - mx - 2, my, 2, ch - 2 * my, { backgroundColor: MARGIN_GREEN }));
+  }
+  return out;
+}
+
+/** The format's zones, inside the crop. */
+function Zones({ format, o, cw, ch }) {
+  const out = [];
+  if (format === "youtube" && o.timestamp_zone) {
+    const zw = cw * TIMESTAMP_ZONE.w, zh = ch * TIMESTAMP_ZONE.h;
+    out.push(box("ts", cw - zw, ch - zh, zw, zh, {
+      backgroundColor: TIMESTAMP_RED, borderRadius: zh * 0.22 + "px", color: "#FFFFFF", fontWeight: "bold",
+      fontSize: zh * 0.42 + "px", display: "flex", alignItems: "center", justifyContent: "center",
+    }, "00:00"));
+  }
+  if (format === "thumb" && o.pdx_badge) {
+    // The round PDX Mods badge on maps in the game's Select Map grid.
+    const zw = cw * PDX_BADGE_ZONE.w, zh = ch * PDX_BADGE_ZONE.h, d = Math.min(zw, zh);
+    out.push(box("pdx", cw - zw + (zw - d) / 2, ch - zh + (zh - d) / 2, d, d, {
+      borderRadius: d / 2 + "px", backgroundColor: "rgba(20,30,45,0.6)", border: Math.max(2, Math.round(d * 0.03)) + "px solid rgba(255,255,255,0.85)",
+      color: "#FFFFFF", fontWeight: "bold", fontSize: Math.max(10, d * 0.16) + "px", textAlign: "center",
+      display: "flex", alignItems: "center", justifyContent: "center", lineHeight: 1.1,
+    }, "PDX Mods"));
+  }
+  if (format === "preview" && o.loading_screen) {
+    for (const z of LOADING_ZONES) {
+      out.push(box(z.key, cw * z.x0, ch * z.y0, cw * (z.x1 - z.x0), ch * (z.y1 - z.y0), {
+        backgroundColor: "rgba(20,30,45,0.6)", border: "2px solid rgba(255,255,255,0.6)", borderRadius: "4px",
+        color: "#FFFFFF", fontSize: Math.max(11, ch * 0.022) + "px", fontWeight: "bold", textTransform: "uppercase",
+        display: "flex", alignItems: "center", justifyContent: "center", letterSpacing: "1px",
+      }, z.label));
+    }
+  }
+  return out;
+}
+
+/**
+ * Handle for moving the Thumb crop left and right (double-click: back to the centre).
+ * Only the handle takes the mouse, so the rest of the screen keeps controlling the camera.
+ */
+function CropHandle({ frame, crop }) {
+  const travel = frame.w * (1 - THUMB_W); // how far the crop's left edge can move, in px
+  const onMouseDown = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const x0 = store.s.thumbCropX;
+    startDrag(e, (ev, dx) => {
+      store.set({ thumbCropX: round(clamp(x0 + dx / frame.w, 0, 1 - THUMB_W), 5) });
+    }, scheduleUiSave);
+  };
+  const recentre = () => { store.set({ thumbCropX: round((1 - THUMB_W) / 2, 5) }); scheduleUiSave(); };
+  if (travel < 1) return null;
+  const w = 76, hh = 26;
+  const cx0 = crop.x + crop.w / 2;
+  return h(Tip, { tip: "Drag to move the thumbnail crop · double-click to centre it" },
+    h("div", {
+      onMouseDown, onDoubleClick: recentre,
+      style: {
+        position: "absolute", left: Math.round(cx0 - w / 2) + "px", top: Math.round(crop.h - hh - 10) + "px", width: w + "px", height: hh + "px",
+        borderRadius: hh / 2 + "px", backgroundColor: "rgba(20,30,45,0.75)", border: "2px solid rgba(255,255,255,0.8)",
+        display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "auto", cursor: "ew-resize",
+      },
+    },
+    h(MaskIcon, { src: "Media/Glyphs/ThickStrokeArrowLeft.svg", size: "12px", opacity: 0.9 }),
+    h("div", { style: { width: "18px" } }),
+    h(MaskIcon, { src: "Media/Glyphs/ThickStrokeArrowRight.svg", size: "12px", opacity: 0.9 })));
+}
 
 function Overlays() {
   const s = useStore();
   const size = useWindowSize();
   const o = s.overlays;
-  const frame = frameRect(size.w, size.h);
-  const W = frame.w, H = frame.h;
-  const bar = (key, x, y, w, hh, colour) => h("div", {
-    key, style: { position: "absolute", left: Math.round(x) + "px", top: Math.round(y) + "px", width: Math.max(1, Math.round(w)) + "px", height: Math.max(1, Math.round(hh)) + "px", backgroundColor: colour },
-  });
-  const white = "rgba(255,255,255,0.75)", green = "rgba(123,216,143,0.9)";
+  const frame = frameRect(size.w, size.h); // the 16:9 picture the clean shot keeps
+  const c = cropFor(s.format, s.thumbCropX);
+  // The crop in px, relative to the frame.
+  const crop = { x: frame.w * c.x, y: frame.h * c.y, w: frame.w * c.w, h: frame.h * c.h };
   const out = [];
+
   if (s.overlaysOn) {
-    if (o.guidesOn && o.guides === "thirds") {
-      out.push(bar("v1", W / 3 - 1, 0, 2, H, white), bar("v2", (2 * W) / 3 - 1, 0, 2, H, white));
-      out.push(bar("h1", 0, H / 3 - 1, W, 2, white), bar("h2", 0, (2 * H) / 3 - 1, W, 2, white));
+    // Crop tint: grey outside the 1:1 crop (only when the crop differs from the frame's shape).
+    if (s.format === "thumb" && o.crop_tint && crop.w < frame.w - 1) {
+      const tint = { backgroundColor: `rgba(${CROP_TINT},${o.crop_tint_opacity})` };
+      if (crop.x > 0) out.push(box("tl", 0, 0, crop.x, frame.h, tint));
+      if (crop.x + crop.w < frame.w) out.push(box("tr", crop.x + crop.w, 0, frame.w - crop.x - crop.w, frame.h, tint));
     }
-    if (o.margins) {
-      const p = o.margin_pct / 100, mx = W * p, my = H * p;
-      out.push(bar("m1", mx, my, W - 2 * mx, 2, green), bar("m2", mx, H - my - 2, W - 2 * mx, 2, green));
-      out.push(bar("m3", mx, my, 2, H - 2 * my, green), bar("m4", W - mx - 2, my, 2, H - 2 * my, green));
-    }
-    if (s.format === "youtube" && o.timestamp_zone) {
-      const zw = W * 0.12, zh = H * 0.12;
-      out.push(h("div", {
-        key: "ts",
-        style: {
-          position: "absolute", left: W - zw + "px", top: H - zh + "px", width: zw + "px", height: zh + "px",
-          backgroundColor: TIMESTAMP_RED, borderRadius: zh * 0.22 + "px", color: "#FFFFFF", fontWeight: "bold",
-          fontSize: zh * 0.42 + "px", display: "flex", alignItems: "center", justifyContent: "center",
-        },
-      }, "00:00"));
-    }
+    out.push(h("div", {
+      key: "crop",
+      style: { position: "absolute", left: Math.round(crop.x) + "px", top: Math.round(crop.y) + "px", width: Math.round(crop.w) + "px", height: Math.round(crop.h) + "px", overflow: "hidden" },
+    },
+    Zones({ format: s.format, o, cw: crop.w, ch: crop.h }),
+    GuideLines({ o, cw: crop.w, ch: crop.h })));
+    if (s.format === "thumb") out.push(h(CropHandle, { key: "handle", frame, crop }));
   }
+
+  // Outside the 16:9 frame (screens that aren't 16:9): dimmed, since the clean shot leaves it out.
   const shade = { position: "absolute", backgroundColor: "rgba(0,0,0,0.55)" };
   return h("div", { style: { position: "absolute", left: 0, top: 0, width: size.w + "px", height: size.h + "px", pointerEvents: "none", overflow: "hidden" } },
     frame.x > 0 ? h("div", { style: { ...shade, left: 0, top: 0, bottom: 0, width: frame.x + "px" } }) : null,
     frame.x > 0 ? h("div", { style: { ...shade, right: 0, top: 0, bottom: 0, width: frame.x + "px" } }) : null,
     frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, top: 0, height: frame.y + "px" } }) : null,
     frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, bottom: 0, height: frame.y + "px" } }) : null,
-    h("div", { style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: W + "px", height: H + "px", overflow: "hidden" } }, out));
+    h("div", { style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px" } }, out));
 }
 
 // ---------------------------------------------------------------- hotkeys
