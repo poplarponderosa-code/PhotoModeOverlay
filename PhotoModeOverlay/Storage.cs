@@ -215,6 +215,9 @@ namespace PhotoModeOverlay
             catch (Exception e) { Mod.log.Warn("Couldn't remove the empty folder " + dir + ": " + e.Message); }
         }
 
+        /// <summary>True for the game's own Screenshots folder (where photo mode saves its pictures).</summary>
+        public static bool IsGameScreenshotsDir(string dir) => SamePath(dir, DefaultScreenshotsDir);
+
         private static bool SamePath(string a, string b)
         {
             try { return string.Equals(NormalizeDir(a), NormalizeDir(b), StringComparison.OrdinalIgnoreCase); }
@@ -273,7 +276,7 @@ namespace PhotoModeOverlay
         {
             try
             {
-                Directory.CreateDirectory(dir);
+                if (!Directory.Exists(dir)) { Mod.log.Warn("Not opening a folder that no longer exists: " + dir); return; }
                 System.Diagnostics.Process.Start("explorer.exe", "\"" + dir + "\"");
             }
             catch (Exception e) { Mod.log.Warn("Couldn't open " + dir + ": " + e.Message); }
@@ -479,83 +482,6 @@ namespace PhotoModeOverlay
                 WriteTextSafely(path, json);
             }
             catch (Exception e) { Mod.log.Warn($"Could not save {what}: {e.Message}"); }
-        }
-
-        // ---------- Folder browser ----------
-
-        /// <summary>
-        /// Lists the sub-folders of a folder for the in-game folder browser.
-        /// An empty path lists drives and common places.
-        /// </summary>
-        public static JsonObject Browse(string path)
-        {
-            var result = new JsonObject();
-            var dirs = new List<object>();
-            result["dirs"] = dirs;
-            result["error"] = "";
-            path = (path ?? "").Trim().Trim('"');
-
-            if (path.Length == 0)
-            {
-                result["path"] = "";
-                result["parent"] = null;
-                var places = new List<object>();
-                void Place(string label, string p)
-                {
-                    if (string.IsNullOrEmpty(p) || !Directory.Exists(p)) return;
-                    var o = new JsonObject();
-                    o["name"] = label;
-                    o["path"] = p;
-                    places.Add(o);
-                }
-                Place("Documents", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
-                Place("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-                Place("Pictures", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
-                Place("CS2 Screenshots", DefaultScreenshotsDir);
-                foreach (var drive in DriveInfo.GetDrives())
-                {
-                    try { if (drive.IsReady) Place(drive.Name, drive.RootDirectory.FullName); }
-                    catch { /* drive not ready */ }
-                }
-                result["places"] = places;
-                return result;
-            }
-
-            try
-            {
-                path = NormalizeDir(path);
-                if (path.EndsWith(":")) path += "\\"; // "C:" → "C:\"
-                result["path"] = path;
-                var parent = Directory.GetParent(path);
-                result["parent"] = parent != null ? parent.FullName : "";
-                foreach (var d in Directory.GetDirectories(path).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
-                {
-                    var name = Path.GetFileName(d);
-                    try
-                    {
-                        if ((new DirectoryInfo(d).Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
-                    }
-                    catch { continue; }
-                    var o = new JsonObject();
-                    o["name"] = name;
-                    o["path"] = d;
-                    dirs.Add(o);
-                }
-            }
-            catch (Exception e)
-            {
-                result["error"] = e.Message;
-            }
-            return result;
-        }
-
-        public static string CreateSubfolder(string parent, string name)
-        {
-            string clean = CleanName(name);
-            if (clean.Length == 0) throw new ArgumentException("Give the folder a name.");
-            string path = Path.Combine(NormalizeDir(parent), clean);
-            Directory.CreateDirectory(path);
-            return path;
         }
     }
 }

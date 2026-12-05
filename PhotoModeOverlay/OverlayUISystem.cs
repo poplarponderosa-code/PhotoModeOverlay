@@ -30,7 +30,7 @@ namespace PhotoModeOverlay
         private string m_MessageKind = "info";
         private int m_MessageId;
         private int m_Revision; // bumps whenever images change, so the UI can reload them
-        private JsonObject m_Browse; // folder browser listing, null when closed
+        private string m_FolderProblem; // a folder in locations.json no longer exists
         private ValueBinding<string> m_Hotkey; // "<action>:<count>", changes each time a game hotkey fires
         private int m_HotkeyCount;
         private ValueBinding<string> m_Shutter; // changes when the panel should press the game's "take picture"
@@ -63,15 +63,12 @@ namespace PhotoModeOverlay
             // Every trigger takes one string (JSON when it needs several values): the simplest
             // binding shape, and each call is written to the log so problems can be traced.
             AddBinding(new TriggerBinding(kGroup, "refresh", () => { Log("refresh"); Refresh(); }));
-            AddBinding(new TriggerBinding<string>(kGroup, "saveSetup", json => { Log("saveSetup", json); OnSaveSetup(json); }));
             AddBinding(new TriggerBinding<string>(kGroup, "openFolder", which => { Log("openFolder", which); OpenFolder(which); }));
             AddBinding(new TriggerBinding<string>(kGroup, "capture", json => { Log("capture"); OnCapture(json); }));
             AddBinding(new TriggerBinding<string>(kGroup, "savePreset", json => { Log("savePreset"); OnSavePreset(json); }));
             AddBinding(new TriggerBinding<string>(kGroup, "deletePreset", name => { Log("deletePreset", name); OnDeletePreset(name); }));
             AddBinding(new TriggerBinding<string>(kGroup, "saveWorking", Storage.SaveWorkingLayout));
             AddBinding(new TriggerBinding<string>(kGroup, "saveUi", Storage.SaveUiSettings));
-            AddBinding(new TriggerBinding<string>(kGroup, "browse", path => { Log("browse", path); OnBrowse(path); }));
-            AddBinding(new TriggerBinding<string>(kGroup, "createFolder", json => { Log("createFolder", json); OnCreateFolder(json); }));
             AddBinding(new TriggerBinding<string>(kGroup, "setActive", v => SetHotkeysActive(v == "1")));
             AddBinding(new TriggerBinding<string>(kGroup, "cursor", v => { Log("cursor", v); OnCursor(v); }));
             Refresh();
@@ -94,11 +91,29 @@ namespace PhotoModeOverlay
                         ? "First run: folders set to " + m_Locations.ScreenshotsDir + " and " + m_Locations.DataDir
                         : "First run: couldn't create locations.json: " + m_LocationsProblem);
                 }
+                // A folder that no longer exists is reported, not silently recreated (shared formats →
+                // Locations file → Reading). The game's own Screenshots folder is the game's, so it's recreated.
+                m_FolderProblem = null;
                 if (m_Locations != null)
                 {
-                    Storage.EnsureImagesFolder(m_Locations);
-                    Directory.CreateDirectory(m_Locations.PresetsDir);
-                    RegisterImageHost(m_Locations.ImagesDir);
+                    if (!Directory.Exists(m_Locations.ScreenshotsDir) && Storage.IsGameScreenshotsDir(m_Locations.ScreenshotsDir))
+                        Directory.CreateDirectory(m_Locations.ScreenshotsDir);
+                    var missing = new List<string>();
+                    if (!Directory.Exists(m_Locations.ScreenshotsDir)) missing.Add("screenshots folder (" + Storage.ToDisplayPath(m_Locations.ScreenshotsDir) + ")");
+                    if (!Directory.Exists(m_Locations.DataDir)) missing.Add("data folder (" + Storage.ToDisplayPath(m_Locations.DataDir) + ")");
+                    if (missing.Count > 0)
+                    {
+                        m_FolderProblem = "The " + string.Join(" and the ", missing) + (missing.Count > 1 ? " no longer exist." : " no longer exists.")
+                            + " Choose a folder in Options → Photo Mode Overlay → Folders, or press Reset folders.";
+                        Mod.log.Warn(m_FolderProblem);
+                    }
+                    else
+                    {
+                        // Inside an existing data folder, Presets\ and Images\ are ours to create.
+                        Storage.EnsureImagesFolder(m_Locations);
+                        Directory.CreateDirectory(m_Locations.PresetsDir);
+                        RegisterImageHost(m_Locations.ImagesDir);
+                    }
                 }
                 m_Presets = Storage.LoadPresets(m_Locations);
                 m_Images = Storage.ListImages(m_Locations);
@@ -123,74 +138,24 @@ namespace PhotoModeOverlay
         private void Publish()
         {
             var s = new JsonObject();
-            s["setupNeeded"] = m_Locations == null;
-            s["setupProblem"] = m_LocationsProblem ?? "";
-            s["defaultScreenshotsDir"] = Storage.DefaultScreenshotsDir;
-            s["defaultDataDir"] = Storage.DefaultDataDir;
-            s["screenshotsDir"] = m_Locations?.ScreenshotsDir ?? "";
-            s["dataDir"] = m_Locations?.DataDir ?? "";
+            s["setupNeeded"] = m_Locations == null || m_FolderProblem != null;
+            s["setupProblem"] = m_LocationsProblem ?? m_FolderProblem ?? "";
             s["presets"] = m_Presets.Cast<object>().ToList();
             s["images"] = m_Images.Cast<object>().ToList();
             s["imageHost"] = "coui://" + kImageHost + "/";
             s["revision"] = (double)m_Revision;
-            s["fonts"] = Fonts.InstalledFaces().Cast<object>().ToList();
             s["working"] = Storage.LoadWorkingLayout();
             s["ui"] = Storage.LoadUiSettings();
-            s["browse"] = m_Browse;
             s["busy"] = CaptureRunner.Instance.Busy;
             s["message"] = m_Message;
             s["messageKind"] = m_MessageKind;
             s["messageId"] = (double)m_MessageId;
             s["version"] = Storage.AppVersion;
-            s["locationsFile"] = Storage.LocationsFile;
             s["hotkeysInGame"] = Mod.Settings != null && Mod.Settings.AreKeysRegistered();
             m_State.Update(MiniJson.Serialize(s, false));
         }
 
         // ---------- Setup ----------
-
-        private void OnSaveSetup(string json)
-        {
-            try
-            {
-                var o = MiniJson.ParseObject(json);
-                ChangeFolders(Str(o, "screenshotsDir"), Str(o, "dataDir"));
-            }
-            catch (Exception e)
-            {
-                SetMessage("Couldn't read the folders: " + e.Message, "error");
-            }
-        }
-
-        /// <summary>
-        /// Saves new folders to locations.json. Pass null to keep a folder as it is.
-        /// Used by the Options page (folder pickers) and the panel.
-        /// </summary>
-        public void ChangeFolders(string screenshotsDir, string dataDir)
-        {
-            Log("changeFolders", (screenshotsDir ?? "(same)") + " | " + (dataDir ?? "(same)"));
-            try
-            {
-                if (screenshotsDir == null) screenshotsDir = m_Locations?.ScreenshotsDir;
-                if (dataDir == null) dataDir = m_Locations?.DataDir;
-                if (string.IsNullOrWhiteSpace(screenshotsDir)) screenshotsDir = Storage.DefaultScreenshotsDir;
-                if (string.IsNullOrWhiteSpace(dataDir)) dataDir = Storage.DefaultDataDir;
-                Storage.SaveLocations(screenshotsDir, dataDir);
-                // Read the file back so we only say "saved" when it really was.
-                var check = Storage.LoadLocations(out string problem);
-                if (check == null) throw new IOException(problem ?? "locations.json wasn't written.");
-                m_Locations = check;
-                m_Browse = null;
-                Mod.log.Info("Folders saved: " + m_Locations.ScreenshotsDir + " | " + m_Locations.DataDir);
-                SetMessage("Folders saved.", "foldersSaved", false);
-            }
-            catch (Exception e)
-            {
-                Mod.log.Error("Saving folders failed: " + e);
-                SetMessage("Couldn't save the folders: " + e.Message, "error", false);
-            }
-            Refresh();
-        }
 
         public void OpenFolder(string which)
         {
@@ -202,9 +167,9 @@ namespace PhotoModeOverlay
                 "images" => m_Locations.ImagesDir,
                 _ => m_Locations.DataDir,
             };
+            if (!Directory.Exists(dir)) { SetMessage("That folder no longer exists: " + Storage.ToDisplayPath(dir), "error"); return; }
             try
             {
-                Directory.CreateDirectory(dir);
                 Process.Start("explorer.exe", "\"" + dir + "\"");
             }
             catch (Exception e)
@@ -219,6 +184,8 @@ namespace PhotoModeOverlay
         {
             if (CaptureRunner.Instance.Busy) return;
             if (m_Locations == null) { SetMessage("Folders aren't set: " + (m_LocationsProblem ?? "locations.json is missing."), "error"); return; }
+            Refresh(); // the folder may have been removed since the last check
+            if (m_FolderProblem != null) { SetMessage(m_FolderProblem, "error"); return; }
 
             JsonObject payload, layout;
             try
@@ -268,7 +235,6 @@ namespace PhotoModeOverlay
                 {
                     try
                     {
-                        Directory.CreateDirectory(dir);
                         // The clean shot is always the full 16:9 frame, even for Thumb: the crop lives in the layout.
                         byte[] png = CaptureRunner.CropTo16x9Png(gamePath, out int width, out int height);
                         string baseName = Storage.ShotBaseName(dir, format, clean, DateTime.Now);
@@ -363,33 +329,6 @@ namespace PhotoModeOverlay
         {
             m_ShutterCount++;
             m_Shutter.Update(stage + ":" + m_ShutterCount);
-        }
-
-        // ---------- Folder browser ----------
-
-        private void OnBrowse(string path)
-        {
-            m_Browse = path == "::close" ? null : Storage.Browse(path);
-            Publish();
-        }
-
-        private void OnCreateFolder(string json)
-        {
-            string parent = "";
-            try
-            {
-                var o = MiniJson.ParseObject(json);
-                parent = Str(o, "parent");
-                string name = Str(o, "name");
-                string created = Storage.CreateSubfolder(parent, name);
-                m_Browse = Storage.Browse(created);
-            }
-            catch (Exception e)
-            {
-                m_Browse = Storage.Browse(parent);
-                m_Browse["error"] = "Couldn't create the folder: " + e.Message;
-            }
-            Publish();
         }
 
         // ---------- Presets ----------

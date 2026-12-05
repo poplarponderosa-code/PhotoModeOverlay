@@ -55,9 +55,6 @@ const cls = {
   dropdownField: gameModule("game-ui/game/widgets/dropdown-field/dropdown-field.module.scss", "classes") || {},
 };
 const GameCheckbox = gameModule("game-ui/common/input/toggle/checkbox/checkbox.tsx", "Checkbox");
-const GameDropdown = gameModule("game-ui/common/input/dropdown/dropdown.tsx", "Dropdown") || ui.Dropdown;
-const GameDropdownItem = gameModule("game-ui/common/input/dropdown/items/dropdown-item.tsx", "DropdownItem") || ui.DropdownItem;
-const GameDropdownToggle = gameModule("game-ui/common/input/dropdown/dropdown-toggle.tsx", "DropdownToggle") || ui.DropdownToggle;
 const GameSlider = gameModule("game-ui/common/input/slider/slider.tsx", "Slider");
 
 const cx = (...names) => names.filter((n) => typeof n === "string" && n).join(" ");
@@ -82,7 +79,15 @@ const THUMB_W = 9 / 16; // a square inside the 16:9 frame
 /** YouTube red, see-through so it reads as a zone rather than a solid block. */
 const TIMESTAMP_RED = "rgba(255,0,0,0.6)";
 
-const GUIDE_TYPES = [{ value: "thirds", label: "Thirds" }]; // more guide types later
+// Values written to the layout file's overlays.guides ("none" when the Guides switch is off).
+// Readers treat a value they don't know as "thirds".
+const GUIDE_TYPES = [
+  { value: "thirds", label: "Thirds" },
+  { value: "centre", label: "Centre lines" },
+  { value: "golden", label: "Golden ratio" },
+  { value: "diagonals", label: "Diagonals" },
+];
+const GOLDEN = [0.382, 0.618];
 
 /** The panel's overlay switches. Stored in PMO's own ui_settings.json, not a shared file. */
 const DEFAULT_OVERLAYS = {
@@ -144,6 +149,7 @@ const store = {
     photoActive: false,      // photo mode is on (also while the game's UI is hidden)
     open: true,              // PMO shown at all (the PMO button in the game's panel)
     panelHidden: false,      // the pill and panel hidden by the hotkey; overlays stay
+    hideAll: false,          // the pill's Hide all UI: the game's UI and the pill hidden, overlays stay
     collapsed: false,        // only the bottom row (the pill) shows
     docked: true,            // on top of the game's photo mode panel (first run)
     undockedPos: { x: 0.7, y: 0.5 }, // where the pill was put, top-left corner as fractions of the screen
@@ -237,6 +243,22 @@ function captureLayout() {
     overlays: overlaysFor(s.format, s.overlays),
     layers: [], // text and images arrive in Phase 2
   };
+}
+
+/** Pill button: hide the game's UI (as its own Hide UI button does) and the pill; the overlays stay.
+ *  Bringing the game's UI back brings the pill back too. */
+function hideAllUi() {
+  store.set({ hideAll: true });
+  if (!document.body.classList.contains("hide-ui")) {
+    try { api.trigger("game", "setActiveScreen", 1); } catch (e) { log("Couldn't hide the game's UI: " + e); }
+  }
+}
+
+/** Ctrl+Shift+H: hide the pill and panel, or bring them back (also after Hide all UI). */
+function togglePanelHidden() {
+  const s = store.s;
+  if (s.panelHidden || s.hideAll) store.set({ panelHidden: false, hideAll: false });
+  else store.set({ panelHidden: true });
 }
 
 function capture() {
@@ -444,18 +466,37 @@ function Checkbox({ checked, onToggle }) {
     h("div", { className: cls.toggle.toggleField }, h(GameCheckbox, { checked: !!checked, theme: cls.toggle, onChange: () => onToggle() })));
 }
 
-function GuideDropdown({ value, onChange }) {
-  const current = GUIDE_TYPES.find((g) => g.value === value) || GUIDE_TYPES[0];
-  const plain = h("div", {
-    style: { minWidth: "110rem", padding: "2rem 8rem", border: "2rem solid rgba(255,255,255,0.6)", backgroundColor: "rgba(0,0,0,0.35)", color: "#FFFFFF", fontSize: "13rem" },
-  }, current.label);
-  if (!GameDropdown || !GameDropdownItem || !GameDropdownToggle || !cls.dropdownTheme) return plain;
-  return h(Safe, { fallback: plain },
-    h("div", { className: cls.dropdownField.container, style: { width: "auto" } },
-      h(GameDropdown, {
-        theme: cls.dropdownTheme,
-        content: GUIDE_TYPES.map((g) => h(GameDropdownItem, { key: g.value, value: g.value, selected: g.value === current.value, onChange: () => onChange(g.value) }, g.label)),
-      }, h(GameDropdownToggle, { className: cls.dropdownField.dropdown, style: { minWidth: "110rem" } }, current.label))));
+/**
+ * Our own dropdown in the game's dropdown style. (The game's Dropdown draws its list through a popup
+ * layer our panel isn't part of, so its list never opened.) The button goes in the row; the list opens
+ * inside the panel, right under the row, so it can't be clipped or lost behind anything.
+ */
+function DropdownButton({ label, open, onClick }) {
+  const t = cls.dropdownTheme || {};
+  return h("button", {
+    className: cx(t.dropdownToggle, cls.dropdownField.dropdown),
+    onClick,
+    style: {
+      minWidth: "120rem", height: "28rem", padding: "0 8rem", display: "flex", flexDirection: "row", alignItems: "center",
+      justifyContent: "space-between", color: "#FFFFFF", fontSize: "13rem", marginLeft: "auto",
+      ...(t.dropdownToggle ? null : { border: "2rem solid rgba(255,255,255,0.6)", backgroundColor: "rgba(0,0,0,0.35)" }),
+    },
+  }, h("div", null, label), h(MaskIcon, { src: open ? "Media/Glyphs/StrokeArrowUp.svg" : "Media/Glyphs/StrokeArrowDown.svg", size: "12rem", opacity: 0.8 }));
+}
+
+function DropdownList({ items, value, onPick }) {
+  const t = cls.dropdownTheme || {};
+  return h("div", {
+    style: { margin: "0 0 6rem 30rem", padding: "4rem 0", backgroundColor: "rgba(0,0,0,0.45)", border: "1rem solid rgba(255,255,255,0.25)", borderRadius: "3rem" },
+  }, items.map((it) => h("div", {
+    key: it.value,
+    className: cx(t.dropdownItem, it.value === value && "selected"),
+    onClick: () => onPick(it.value),
+    style: {
+      padding: "5rem 10rem", fontSize: "13rem", color: "#FFFFFF", cursor: "pointer",
+      backgroundColor: it.value === value ? "rgba(76,179,230,0.35)" : "transparent",
+    },
+  }, it.label)));
 }
 
 function OpacitySlider({ value, onChange }) {
@@ -528,13 +569,24 @@ function NameRow() {
 function OverlayRows() {
   const s = useStore();
   const o = s.overlays;
+  const [guidesOpen, setGuidesOpen] = React.useState(false);
+  const guide = GUIDE_TYPES.find((g) => g.value === o.guides) || GUIDE_TYPES[0];
   const flip = (key) => () => setOverlay(key, !o[key]);
   const rows = OVERLAY_ROWS.filter((r) => r.formats.includes(s.format));
   return h(React.Fragment, null,
     h(Row, { label: "Overlays", group: true }),
     rows.map((r) => {
       let control = null;
-      if (r.key === "guidesOn") control = h(GuideDropdown, { value: o.guides, onChange: (v) => setOverlay("guides", v) });
+      if (r.key === "guidesOn") {
+        return h(React.Fragment, { key: r.key },
+          h(Row, { label: r.label, checked: !!o[r.key], onToggle: flip(r.key) },
+            h(DropdownButton, { label: guide.label, open: guidesOpen, onClick: () => setGuidesOpen(!guidesOpen) })),
+          guidesOpen ? h(DropdownList, {
+            items: GUIDE_TYPES, value: guide.value,
+            // Picking a type also turns Guides on.
+            onPick: (v) => { setOverlay("guides", v); if (!o.guidesOn) setOverlay("guidesOn", true); setGuidesOpen(false); },
+          }) : null);
+      }
       else if (r.key === "crop_tint") control = h(OpacitySlider, { value: o.crop_tint_opacity, onChange: (v) => setOverlay("crop_tint_opacity", v) });
       else if (r.key === "timestamp_zone") control = h(TinyTimestamp, null);
       return h(Row, { key: r.key, label: r.label, checked: !!o[r.key], onToggle: flip(r.key) }, control);
@@ -552,6 +604,8 @@ function BottomRow({ server, openDown, rowRef, onGripDown, onGripDoubleClick }) 
     h(Grip, { onMouseDown: onGripDown, onDoubleClick: onGripDoubleClick }),
     h(SquareButton, { tip: "Take picture" + (s.hotkeysInGame ? "" : " (Ctrl+Shift+S)"), disabled: busy, onClick: capture },
       h(MaskIcon, { src: "Media/PhotoMode/TakePicture.svg", size: "24rem" })),
+    h(SquareButton, { tip: "Hide all UI (the overlays stay)", style: { marginLeft: "6rem" }, onClick: hideAllUi },
+      h(MaskIcon, { src: "Media/PhotoMode/HideUIOn.svg", size: "24rem" })),
     h(Tip, { tip: "Format: click to change" },
       h("button", {
         className: cls.photo.tabButton,
@@ -677,7 +731,10 @@ function Panel({ server }) {
 
   let notice = null;
   if (server.version === undefined && waited) notice = { text: "Not connected to the mod's DLL: PhotoModeOverlay.dll isn't running. Look in Logs\\Modding.log.", error: true };
-  else if (server.setupNeeded) notice = { text: "Folders aren't set: " + (server.setupProblem || "locations.json is missing.") + " Fix them in Options → Photo Mode Overlay.", error: true };
+  else if (server.setupNeeded) {
+    const problem = server.setupProblem || "Folders aren't set: locations.json is missing.";
+    notice = { text: problem + (problem.includes("Options") ? "" : " Fix them in Options → Photo Mode Overlay."), error: true };
+  }
   const message = notice || toast;
 
   const line = "1rem solid #4c5766";
@@ -741,10 +798,20 @@ function box(key, x, y, w, hh, style, children) {
 /** Thirds and margins, inside the crop (cw × ch, at 0,0). Dashed lines don't draw in Gameface: solid bars. */
 function GuideLines({ o, cw, ch }) {
   const out = [];
-  if (o.guidesOn && o.guides === "thirds") {
-    for (const n of [1, 2]) {
-      out.push(box("v" + n, (cw * n) / 3 - 1, 0, 2, ch, { backgroundColor: GUIDE_WHITE }));
-      out.push(box("h" + n, 0, (ch * n) / 3 - 1, cw, 2, { backgroundColor: GUIDE_WHITE }));
+  if (o.guidesOn) {
+    const lines = (fx) => fx.forEach((f, n) => {
+      out.push(box("v" + n, cw * f - 1, 0, 2, ch, { backgroundColor: GUIDE_WHITE }));
+      out.push(box("h" + n, 0, ch * f - 1, cw, 2, { backgroundColor: GUIDE_WHITE }));
+    });
+    if (o.guides === "thirds") lines([1 / 3, 2 / 3]);
+    else if (o.guides === "centre") lines([0.5]);
+    else if (o.guides === "golden") lines(GOLDEN);
+    else if (o.guides === "diagonals") {
+      // Corner to corner: a bar as long as the diagonal, centred and rotated.
+      const len = Math.hypot(cw, ch), deg = (Math.atan2(ch, cw) * 180) / Math.PI;
+      for (const [k, a] of [["d1", deg], ["d2", -deg]]) {
+        out.push(box(k, (cw - len) / 2, ch / 2 - 1, len, 2, { backgroundColor: GUIDE_WHITE, transform: `rotate(${a}deg)`, transformOrigin: "50% 50%" }));
+      }
     }
   }
   if (o.margins) {
@@ -876,7 +943,7 @@ function onKeyDown(e) {
   const key = (e.key || "").toLowerCase();
   if (!(e.ctrlKey && e.shiftKey)) return;
   if (key === "s") { e.preventDefault(); capture(); }
-  else if (key === "h") { e.preventDefault(); store.set({ panelHidden: !s.panelHidden }); }
+  else if (key === "h") { e.preventDefault(); togglePanelHidden(); }
   else if (key === "g") { e.preventDefault(); toggleOverlays(); }
 }
 
@@ -897,7 +964,14 @@ function Root() {
   React.useEffect(() => { if (store.s.photoActive !== photoActive) store.set({ photoActive }); }, [photoActive]);
 
   // The game hides the cursor while its UI is hidden; keep it usable while our pill shows then.
-  const cursorMode = !uiHidden || !photoActive ? "release" : s.open && !s.panelHidden ? "show" : "restore";
+  const cursorMode = !uiHidden || !photoActive ? "release" : s.open && !s.panelHidden && !s.hideAll ? "show" : "restore";
+
+  // Hide all UI lasts until the game's UI comes back.
+  const wasHidden = React.useRef(uiHidden);
+  React.useEffect(() => {
+    if (wasHidden.current && !uiHidden && store.s.hideAll) store.set({ hideAll: false });
+    wasHidden.current = uiHidden;
+  }, [uiHidden]);
   const sentCursor = React.useRef("release");
   React.useEffect(() => {
     if (sentCursor.current === cursorMode) return;
@@ -959,7 +1033,7 @@ function Root() {
     const name = hotkey.split(":")[0];
     if (name === "capture") capture();
     else if (isTyping()) return; // typing in the Name box shouldn't toggle things
-    else if (name === "hidePanel") store.set({ panelHidden: !store.s.panelHidden });
+    else if (name === "hidePanel") togglePanelHidden();
     else if (name === "guides") toggleOverlays();
   }, [hotkey]);
 
@@ -992,7 +1066,7 @@ function Root() {
   const full = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" };
   const content = [
     h(Overlays, { key: "overlays" }),
-    s.panelHidden ? null : h("div", { key: "panel", style: { ...full, zIndex: 100 } }, h(Panel, { server })),
+    s.panelHidden || s.hideAll ? null : h("div", { key: "panel", style: { ...full, zIndex: 100 } }, h(Panel, { server })),
   ];
   const outside = uiHidden && ReactDOM && typeof ReactDOM.createPortal === "function";
   return h("div", { ref: (el) => { rootEl = el; if (el) raisedPanel = null; }, style: full },
@@ -1015,7 +1089,7 @@ function PhotoModeButton() {
   const button = h("button", {
     ref: (el) => { if (el) pmoButtonEl = el; },
     className: cx(cls.photo.footerButton, cls.photo.tabButton, s.open && "selected"),
-    onClick: () => { store.set({ open: !store.s.open, panelHidden: false }); scheduleUiSave(); },
+    onClick: () => { store.set({ open: !store.s.open, panelHidden: false, hideAll: false }); scheduleUiSave(); },
     style: {
       width: "40rem", height: "40rem", flex: "0 0 40rem", padding: 0, borderRadius: "3rem", opacity: 1,
       color: "#FFFFFF", fontWeight: "bold", fontSize: "13rem",

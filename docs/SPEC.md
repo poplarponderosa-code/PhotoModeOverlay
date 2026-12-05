@@ -33,7 +33,7 @@ None of these are ever saved in the clean shot. Each has its own switch in the p
 
 | Overlay | Formats | Notes |
 | --- | --- | --- |
-| Guides | All | Dropdown; **Thirds** by default. More guide types later. |
+| Guides | All | Dropdown: **Thirds** (default), Centre lines, Golden ratio, Diagonals. Stored as `guides`: `"thirds"`, `"centre"`, `"golden"`, `"diagonals"`, or `"none"` when the switch is off; readers treat an unknown value as `"thirds"`. |
 | Margins | All | Safe margin, default 5% each side. |
 | Crop tint | Thumb | Grey tint outside the 1:1 crop, with an opacity slider (default 60%). Only shown when the crop differs from the screen's shape. |
 | Text and images | All | Rough preview of branding, in a stand-in font (see Text and images). Stored as `logo_text` in the layout file. |
@@ -96,9 +96,10 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 
 0. **Grip:** drag handle (six dots). Double-click to re-dock.
 1. **Capture:** shows the game's own take-picture icon (the picture icon, first button in the game panel's bottom row, `Media/PhotoMode/TakePicture.svg`; not the round orbit-mode toggle at the end of that row) and triggers the game's own capture (same resolution, supersampling and save location). The pill and overlays are hidden for that frame.
-2. **Format badge:** fills the space between, shows purpose and ratio ("THUMB 1:1"). Click to cycle formats.
-3. **Overlay master toggle:** corners-and-thirds icon. On = the game's blue; off = plain button, icon at about 40%. Turning it back on restores the previous mix of individual switches.
-4. **Expand / collapse:** chevron; points the way the panel will open, and the other way to close it (see Docking).
+2. **Hide all UI:** the game's own Hide UI icon (`Media/PhotoMode/HideUIOn.svg`), same look as the game's button. Hides the game's UI and the pill; the overlays stay. Bringing the game's UI back (or the PMO button, or the hide hotkey) brings the pill back.
+3. **Format badge:** fills the space between, shows purpose and ratio ("THUMB 1:1"). Click to cycle formats.
+4. **Overlay master toggle:** corners-and-thirds icon. On = the game's blue; off = plain button, icon at about 40%. Turning it back on restores the previous mix of individual switches.
+5. **Expand / collapse:** chevron; points the way the panel will open, and the other way to close it (see Docking).
 
 - Buttons are 40 × 40 squares like the game panel's bottom row.
 - **Draggable** by the grip; see Docking for where it goes and which way it opens.
@@ -187,7 +188,7 @@ Each phase ends with a build to try in the game before the next starts.
 
 ## Open questions
 
-- [ ] Guide types beyond Thirds.
+- [x] Guide types: Thirds, Centre lines, Golden ratio, Diagonals (see Overlays).
 - [ ] Hotkeys beyond capture, hide panel and guides: show overlay, pill/panel, cycle format.
 - [x] Default pill position on first run: docked on the game panel (see Docking).
 - [ ] What the game shows when its photo mode panel is collapsed with «, so the hidden-panel corner can be placed exactly.
