@@ -36,8 +36,8 @@ None of these are ever saved in the clean shot. Each has its own switch in the p
 | Guides | All | Dropdown; **Thirds** by default. More guide types later. |
 | Margins | All | Safe margin, default 5% each side. |
 | Crop tint | Thumb | Grey tint outside the 1:1 crop, with an opacity slider (default 60%). Only shown when the crop differs from the screen's shape. |
-| Logo and text | All | Rough preview of branding, in a stand-in font (see Logo and text). |
-| Timestamp zone | YouTube | Bottom-right, 12% × 12% of the image (YouTube's duration badge). |
+| Text and images | All | Rough preview of branding, in a stand-in font (see Text and images). Stored as `logo_text` in the layout file. |
+| Video timestamp | YouTube | Bottom-right, 12% × 12% of the image, where YouTube puts the video's length. Drawn as a solid red rounded rectangle (YouTube red #FF0000, corners about 22% of its height) filling the zone, with "00:00" in bold white, centred. Panel row label "Video timestamp", with a tiny copy of the badge at the right. On by default. Stored as `timestamp_zone` in the layout file. |
 | PDX Mods badge | Thumb | Bottom-right, 20% × 20% of the crop. In the game's Select Map grid, maps installed from PDX Mods get a round PDX Mods badge in that corner of the thumbnail. On by default. |
 | Loading screen | Preview | For maps. Off by default. Shows what covers the preview on the game's loading screen (see below). |
 
@@ -52,11 +52,11 @@ None of these are ever saved in the clean shot. Each has its own switch in the p
 
 The Select Map grid tiles use the **Thumb** image, not the preview.
 
-**Loading screen zones** (fractions of the image):
+**Loading screen zones** (fractions of the crop, as in `docs/SHARED-FORMATS.md`; for Preview the crop is the full frame):
 
 - Logo, "LOADING…" and spinner: x 41–59%, y 9–80%.
 - Tip box: x 30–70%, y 82–96%. Its width changes with the tip's length; this is a long tip.
-- Draw both as solid tinted boxes like the timestamp zone, with a small label ("Game logo", "Tips").
+- Draw both as solid tinted boxes, with a small label ("Game logo", "Tips").
 - Because the image is blurred there, only big shapes and colours read; small text and logos don't.
 
 - **Moving the Thumb crop:** drag the clear (untinted) area left and right. Its position is saved in the layout file.
@@ -71,14 +71,14 @@ Full panel, top to bottom:
 1. **Header:** dark bar like the game's, mod icon and "PHOTO MODE OVERLAY" in the game's title blue. No close button (Esc may exit photo mode).
 2. **Format:** three-way selector: Thumb 1:1 · Preview 16:9 · YouTube 16:9, styled like the game's tab buttons (selected = the game's blue).
 3. **Name:** optional text field, remembered between shots. Goes into the file name and into text set to "Use name". Placeholder: "Optional: map, asset or video".
-4. **Overlays:** one checkbox per row (see Overlays), like the game's rows. Rows change with the format; everything else stays in place. *(Phase 2:* the **Logo and text** row with **+ Text** and **+ Image**.)
+4. **Overlays:** one checkbox per row (see Overlays), like the game's rows. Rows change with the format; everything else stays in place. *(Phase 2:* the **Text and images** row with **+ Text** and **+ Image**.)
 5. **Preset:** dropdown, **+** (save the current format's layers as a preset) and a button that opens the Images folder. *(Phase 2.)*
 6. **Capture** *(Phase 3)*:
    - "Overlays with UI hidden": off by default.
    - "Save rough preview": on by default.
 7. **Bottom row:** the pill itself (see Pill). Collapsing removes everything above it, so the bottom row's buttons never move.
 
-- **Phase 1 panel** shows only Header, Format, Name and the Overlays rows that exist in Phase 1 (Guides, Margins, Crop tint, Timestamp zone, PDX Mods badge, Loading screen), plus the bottom row. Later phases add their rows; nothing is drawn greyed out ahead of time.
+- **Phase 1 panel** shows only Header, Format, Name and the Overlays rows that exist in Phase 1 (Guides, Margins, Crop tint, Video timestamp, PDX Mods badge, Loading screen), plus the bottom row. Later phases add their rows; nothing is drawn greyed out ahead of time.
 - **Height:** if the panel doesn't fit the space it opens into (small screens, large UI scale, later phases), its body scrolls like the game's panel. It never covers the game's top-right buttons.
 - **First run:** panel open, docked, YouTube 16:9 selected, Thirds and Margins on.
 
@@ -106,7 +106,7 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 - **Fully hidden** with the mod's photo mode button or a hotkey.
 - The pill sits on top of the overlays; the game's photo mode panel is kept above the overlays too, so it stays usable.
 
-## Logo and text
+## Text and images
 
 - **+ Text** adds a text layer ("Your text here"). **+ Image** lists the files in the shared `Images\` folder, with Open folder and Refresh.
 - Editing happens **on screen**:
@@ -122,11 +122,16 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 - **Fonts:** the game shows a stand-in font, but the layer records the real Windows font family and style so ModShot can use the real font.
 - **Text anchor:** text is pinned at its alignment point (left edge, centre or right edge; vertically the middle of the block), so a wider or narrower real font grows from that point.
 - **Use name:** a text layer can show the Name field instead of its own text (`follow_name`).
+- **Empty text:** if you clear a text layer's text and click away, the layer is deleted and a small "Text removed · Undo" message shows for about 5 seconds. Clicking **Undo** brings the layer back with its text settings (font, colour, outline, shadow, position).
+  - A new layer still showing "Your text here" is left alone; the rule only applies when the text has been cleared.
+  - A Use name layer is never deleted. With the Name field empty it shows a faint "Name" in the game so it can still be selected.
+  - Empty text layers are never written to the layout file.
+- **No Ctrl+Z:** PMO doesn't use Ctrl+Z (or any undo hotkey), so it can't clash with undo mods. Undo exists only as the button in that message.
 
 ## Presets
 
 - PMO saves and applies its own presets in the shared `Presets\` folder (works without ModShot).
-- **One preset per format**, with `format` set. A preset holds that format's logo and text layers (and their positions, fonts and colours).
+- **One preset per format**, with `format` set. A preset holds that format's text and image layers (and their positions, fonts and colours).
 - Presets without a `format` (older ones, or from ModShot) can be applied to any format.
 
 ## Output
@@ -159,12 +164,12 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 - Font: the game's (Overpass).
 - Mod icon: viewfinder corners with a faint thirds grid.
 - The game panel's **VTO** button becomes **PMO** and shows or hides PMO.
-- Mockups: `docs/mockups/` (pmo-panel.png, pmo-pill.png, pmo-states.png), drawn at 1920 × 1080; the source is the "Photo Mode Overlay – 2.0 design" row on the claude.ai mockup canvas.
+- Mockups: `docs/mockups/` (pmo-panel.png = Phase 1 panel, pmo-pill.png, pmo-states.png, pmo-logo-text.png = Phase 2 text and images), drawn at 1920 × 1080; the source is the "Photo Mode Overlay – 2.0 design" row on the claude.ai mockup canvas.
 
 ## Build plan
 
-1. **Phase 1 — Frame and capture:** panel and pill in the game's style (format selector, Name, overlay checkboxes, collapse, docking, drag, re-dock, remembered state, hide), the three formats, Thumb crop with tint, Thirds guides, margins, timestamp zone, PDX Mods badge zone, loading screen zones, capture through the game's picture, `Shot_` names, clean shot and layout file (`format_version` 2), new folders with the one-time move, Options page (folders, hotkeys, keep game copy).
-2. **Phase 2 — Logo and text:** per-format layers, + Text / + Image, on-screen editing with the floating toolbar, colour picker, Use name, presets per format.
+1. **Phase 1 — Frame and capture:** panel and pill in the game's style (format selector, Name, overlay checkboxes, collapse, docking, drag, re-dock, remembered state, hide), the three formats, Thumb crop with tint, Thirds guides, margins, video timestamp badge, PDX Mods badge zone, loading screen zones, capture through the game's picture, `Shot_` names, clean shot and layout file (`format_version` 2), new folders with the one-time move, Options page (folders, hotkeys, keep game copy).
+2. **Phase 2 — Text and images:** per-format layers, + Text / + Image, on-screen editing with the floating toolbar, colour picker, Use name, presets per format.
 3. **Phase 3 — Extra outputs and backup:** rough preview, cropped copy, "Overlays with UI hidden", max detail, Back up / Restore, onboarding pointer.
 4. **Phase 4 — Later:** more guide types, more hotkeys (show overlay, pill/panel, cycle format).
 
