@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using Colossal.UI.Binding;
+using Game.Input;
 using Game.UI;
 using UnityEngine;
 
@@ -72,6 +73,7 @@ namespace PhotoModeOverlay
             AddBinding(new TriggerBinding<string>(kGroup, "browse", path => { Log("browse", path); OnBrowse(path); }));
             AddBinding(new TriggerBinding<string>(kGroup, "createFolder", json => { Log("createFolder", json); OnCreateFolder(json); }));
             AddBinding(new TriggerBinding<string>(kGroup, "setActive", v => SetHotkeysActive(v == "1")));
+            AddBinding(new TriggerBinding<string>(kGroup, "cursor", v => { Log("cursor", v); OnCursor(v); }));
             Refresh();
         }
 
@@ -437,9 +439,67 @@ namespace PhotoModeOverlay
             Mod.Settings?.SetActionsEnabled(active);
         }
 
+        // ---------- Cursor while the game's UI is hidden ----------
+
+        // The game hides (and may lock) the cursor while its UI is hidden. When PMO's pill is showing
+        // then, keep the cursor usable so the pill can be clicked.
+        private bool m_ForceCursor;
+        private bool m_SavedHideCursor;
+        private CursorLockMode m_SavedLockMode;
+        private bool m_CursorFailed;
+
+        /// <summary>"show": keep the cursor visible; "restore": give back the game's hidden cursor
+        /// (the pill was hidden while the UI is still hidden); "release": stop (the game's UI is back).</summary>
+        private void OnCursor(string mode)
+        {
+            try
+            {
+                var input = InputManager.instance;
+                if (input == null) return;
+                if (mode == "show")
+                {
+                    if (!m_ForceCursor)
+                    {
+                        m_SavedHideCursor = input.hideCursor;
+                        m_SavedLockMode = input.cursorLockMode;
+                    }
+                    m_ForceCursor = true;
+                    ApplyCursor();
+                }
+                else
+                {
+                    if (m_ForceCursor && mode == "restore")
+                    {
+                        input.hideCursor = m_SavedHideCursor;
+                        input.cursorLockMode = m_SavedLockMode;
+                    }
+                    m_ForceCursor = false;
+                }
+            }
+            catch (Exception e) { Mod.log.Warn("Couldn't change the cursor: " + e.Message); }
+        }
+
+        private void ApplyCursor()
+        {
+            if (!m_ForceCursor || m_CursorFailed) return;
+            try
+            {
+                var input = InputManager.instance;
+                if (input == null) return;
+                if (input.hideCursor) input.hideCursor = false;
+                if (input.cursorLockMode == CursorLockMode.Locked) input.cursorLockMode = CursorLockMode.None;
+            }
+            catch (Exception e)
+            {
+                m_CursorFailed = true; // don't spam the log every frame
+                Mod.log.Warn("Couldn't keep the cursor visible: " + e.Message);
+            }
+        }
+
         protected override void OnUpdate()
         {
             base.OnUpdate();
+            ApplyCursor(); // every frame, in case the game hides it again
             if (Storage.ConsumeLocationsChanged()) Refresh(); // folders changed in Options
             if (!m_HotkeysActive || Mod.Settings == null) return;
             string fired = Mod.Settings.PollPressed();

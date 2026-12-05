@@ -330,7 +330,9 @@ function useGamePanelBox() {
       const el = findPhotoPanel();
       if (el && el !== raisedPanel) { raisedPanel = el; raisePhotoPanel(); }
       let box = null;
-      if (el) {
+      // With the game's UI hidden its panel is still there, but invisible and slid off the bottom:
+      // count it as not showing, so the pill stays where the panel's bottom-right corner was.
+      if (el && !document.body.classList.contains("hide-ui")) {
         const r = el.getBoundingClientRect();
         let visible = r.width > 0 && r.height > 0;
         try { visible = visible && window.getComputedStyle(el).visibility !== "hidden"; } catch (e) { /* keep */ }
@@ -708,6 +710,15 @@ function Root() {
   const uiHidden = activeScreen === SCREEN_FREE_CAMERA || document.body.classList.contains("hide-ui");
   React.useEffect(() => { if (store.s.photoActive !== photoActive) store.set({ photoActive }); }, [photoActive]);
 
+  // The game hides the cursor while its UI is hidden; keep it usable while our pill shows then.
+  const cursorMode = !uiHidden || !photoActive ? "release" : s.open && !s.panelHidden ? "show" : "restore";
+  const sentCursor = React.useRef("release");
+  React.useEffect(() => {
+    if (sentCursor.current === cursorMode) return;
+    sentCursor.current = cursorMode;
+    api.trigger(G, "cursor", cursorMode);
+  }, [cursorMode]);
+
   // Restore the Name (and keep the rest of the working layout for Phase 2) once.
   React.useEffect(() => {
     if (s.restored || server.version === undefined) return;
@@ -786,10 +797,16 @@ function Root() {
   // Overlays stay while the game's UI is hidden; only PMO's own switch or leaving photo mode removes them.
   // Our panel and pill hide with the game's UI.
   if (!photoActive || !s.open || s.capturing) return null;
+  // Overlays below, our panel and pill above them. With the game's UI hidden, both are drawn outside the
+  // game's UI container (which the game makes invisible), so the overlays and the pill stay on screen.
+  const full = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" };
+  const content = [
+    h(Overlays, { key: "overlays" }),
+    s.panelHidden ? null : h("div", { key: "panel", style: { ...full, zIndex: 100 } }, h(Panel, { server })),
+  ];
   const outside = uiHidden && ReactDOM && typeof ReactDOM.createPortal === "function";
-  return h("div", { ref: (el) => { rootEl = el; if (el) raisedPanel = null; }, style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" } },
-    outside ? ReactDOM.createPortal(h(Overlays, null), hiddenUiLayer()) : h(Overlays, null),
-    s.panelHidden || uiHidden ? null : h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, zIndex: 100, pointerEvents: "none" } }, h(Panel, { server })));
+  return h("div", { ref: (el) => { rootEl = el; if (el) raisedPanel = null; }, style: full },
+    outside ? ReactDOM.createPortal(h("div", { style: full }, content), hiddenUiLayer()) : content);
 }
 
 function PhotoModeButton() {

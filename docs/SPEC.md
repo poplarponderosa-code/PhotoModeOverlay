@@ -103,7 +103,7 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 - Buttons are 40 × 40 squares like the game panel's bottom row.
 - **Draggable** by the grip; see Docking for where it goes and which way it opens.
 - **Fully hidden** with the mod's photo mode button or a hotkey.
-- **Game UI hidden** (photo mode's Hide UI): the overlays stay; the panel and pill hide with the game's UI. Only PMO's own switch or leaving photo mode removes the overlays. The capture hotkey still works.
+- **Game UI hidden** (photo mode's Hide UI): the overlays and PMO stay; a docked pill drops to the bottom-right corner (see Docking). Only PMO's own switch, its hide hotkey or leaving photo mode removes them. Capture still works from the pill and the hotkey.
 - The pill sits on top of the overlays; the game's photo mode panel is kept above the overlays too, so it stays usable.
 
 ## Text and images
