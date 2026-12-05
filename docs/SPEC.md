@@ -191,7 +191,8 @@ Each phase ends with a build to try in the game before the next starts.
 - [x] Guide types: Thirds, Centre lines, Golden ratio, Diagonals (see Overlays).
 - [ ] Hotkeys beyond capture, hide panel and guides: show overlay, pill/panel, cycle format.
 - [x] Default pill position on first run: docked on the game panel (see Docking).
-- [ ] What the game shows when its photo mode panel is collapsed with «, so the hidden-panel corner can be placed exactly.
+- [x] Game panel collapsed with «: it doesn't collapse; « opens the cinematic tracking options. The only "panel gone" case is Hide UI, covered in Docking.
+- [ ] *(Later)* Working alongside the game's cinematic tracking options (the « button), e.g. framing shots for cinematics.
 - [ ] *(Optional, Phase 4)* YouTube preview card: a small picture-in-picture showing the shot at YouTube feed size, with the text and images layers, the red 00:00 badge and a title placeholder. Not a live second camera, which would be too heavy; refresh on demand (a Preview button) or once the camera stops moving, by hiding PMO's UI for one frame like capture does and grabbing a small copy. Open: is it worth the brief flicker on refresh, or is ModShot (real fonts, no game cost) the better place for it?
 - [x] Menu and loading layout: screenshots in; see the Loading screen overlay and the table of where the preview shows.
 - [x] Overlays with the game's UI hidden: possible, and always on (see Pill).
