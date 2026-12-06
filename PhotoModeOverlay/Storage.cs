@@ -413,7 +413,7 @@ namespace PhotoModeOverlay
             return result;
         }
 
-        /// <summary>Saves a layout as a preset: image null, map_name "", follow_name text emptied.</summary>
+        /// <summary>Saves a layout as a preset: image null, map_name "", follow_name text emptied. Keeps a "format" if given.</summary>
         public static string SavePreset(Locations loc, string name, string layoutJson)
         {
             string clean = CleanName(name);
@@ -429,6 +429,17 @@ namespace PhotoModeOverlay
                     if (l is JsonObject layer && layer.GetBool("follow_name")) layer["text"] = "";
             Directory.CreateDirectory(loc.PresetsDir);
             string path = Path.Combine(loc.PresetsDir, clean + ".json");
+            // Replacing a preset: keep the fields this version doesn't write (ModShot's, or newer ones).
+            if (File.Exists(path))
+            {
+                try
+                {
+                    var old = MiniJson.ParseObject(File.ReadAllText(path, Encoding.UTF8));
+                    foreach (var key in old.Keys)
+                        if (!obj.Has(key)) obj[key] = old[key];
+                }
+                catch (Exception e) { Mod.log.Warn("Couldn't read the old preset " + Path.GetFileName(path) + ": " + e.Message); }
+            }
             WriteTextSafely(path, MiniJson.Serialize(obj));
             return path;
         }

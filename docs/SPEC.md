@@ -113,11 +113,12 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 - Editing happens **on screen**:
   - Click a layer to select it; click empty space to deselect.
   - Drag to move, drag a corner to resize, drag the round handle to rotate (5° steps, Shift = free).
+  - Dragged layers snap their edges or centre to the crop's edges, centre and (when showing) margins, with a line showing the snap. Switch: "Snap to edges and centre" under Text and images (on by default). Shift drags freely.
   - Arrow keys nudge (Shift ×10). Delete removes the selected layer.
   - Double-click text to edit it in place.
 - **Floating toolbar** above the selected layer:
   - Text: font, colour, outline, shadow, alignment (left / centre / right), Use name.
-  - Image: change image, outline.
+  - Image: change image, outline (drawn in the game around the image's visible shape).
   - Both: bring forward, send back, duplicate, delete.
 - **Colour picker:** shade square, hue slider, hex box, swatches and the last 8 colours used (as in 0.3.0).
 - **Fonts:** the game shows a stand-in font, but the layer records the real Windows font family and style so ModShot can use the real font.
@@ -171,7 +172,7 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 
 1. **Phase 1 — Frame and capture:** panel and pill in the game's style (format selector, Name, overlay checkboxes, collapse, docking, drag, re-dock, remembered state, hide), the three formats, Thumb crop with tint, Thirds guides, margins, video timestamp badge, PDX Mods badge zone, loading screen zones, capture through the game's picture, `Shot_` names, clean shot and layout file (`format_version` 2), new folders with the one-time move, Options page (folders, hotkeys, keep game copy).
 2. **Phase 2 — Text and images:** per-format layers, + Text / + Image, on-screen editing with the floating toolbar, colour picker, Use name, presets per format.
-3. **Phase 3 — Extra outputs and backup:** rough preview, cropped copy, max detail, Back up / Restore, onboarding pointer.
+3. **Phase 3 — Extra outputs and backup:** rough preview, cropped copy, max detail, Back up / Restore, onboarding pointer, hotkeys in the pill's tooltips (Capture, Hide/show panel, Overlays on/off; showing the current bindings from Options).
 4. **Phase 4 — Later:** more guide types, more hotkeys (show overlay, pill/panel, cycle format).
 
 Each phase ends with a build to try in the game before the next starts.

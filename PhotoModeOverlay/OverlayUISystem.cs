@@ -142,6 +142,7 @@ namespace PhotoModeOverlay
             s["setupProblem"] = m_LocationsProblem ?? m_FolderProblem ?? "";
             s["presets"] = m_Presets.Cast<object>().ToList();
             s["images"] = m_Images.Cast<object>().ToList();
+            s["fonts"] = Fonts.InstalledFaces().Cast<object>().ToList(); // read once, then cached
             s["imageHost"] = "coui://" + kImageHost + "/";
             s["revision"] = (double)m_Revision;
             s["working"] = Storage.LoadWorkingLayout();

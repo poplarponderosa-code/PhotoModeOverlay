@@ -97,6 +97,7 @@ const DEFAULT_OVERLAYS = {
   timestamp_zone: true,
   pdx_badge: true,
   loading_screen: false,
+  logo_text: true,
 };
 
 /** Overlay rows in panel order, and the formats each one applies to. */
@@ -107,6 +108,7 @@ const OVERLAY_ROWS = [
   { key: "timestamp_zone", label: "Video timestamp", formats: ["youtube"] },
   { key: "pdx_badge", label: "PDX Mods badge", formats: ["thumb"] },
   { key: "loading_screen", label: "Loading screen", formats: ["preview"] },
+  { key: "logo_text", label: "Text and images", formats: ["thumb", "preview", "youtube"] },
 ];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -125,6 +127,7 @@ function overlaysFor(format, o) {
     guides: o.guidesOn ? o.guides : "none",
     margins: !!o.margins,
     margin_pct: o.margin_pct,
+    logo_text: !!o.logo_text,
   };
   if (format === "thumb") { out.crop_tint = !!o.crop_tint; out.crop_tint_opacity = o.crop_tint_opacity; }
   if (format === "youtube") out.timestamp_zone = !!o.timestamp_zone;
@@ -139,6 +142,89 @@ function frameRect(W, H) {
   if (W * 9 > H * 16) w = Math.round((H * 16) / 9);
   else if (W * 9 < H * 16) hh = Math.round((W * 9) / 16);
   return { x: Math.floor((W - w) / 2), y: Math.floor((H - hh) / 2), w, h: hh };
+}
+
+// ---------------------------------------------------------------- text and image layers
+
+// Layers follow docs/SHARED-FORMATS.md. Format version 2: x and y are fractions of the crop's width and
+// height, lengths (text size, outline, shadow) fractions of the crop's height, image width a fraction
+// of the crop's width. Stored back to front.
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const num = (v, fallback) => (typeof v === "number" && isFinite(v) ? v : fallback);
+const NEW_TEXT = "Your text here";
+
+function normAngle(a) {
+  a = ((a + 180) % 360 + 360) % 360 - 180;
+  return round(a, 2);
+}
+
+/** Only the four classic Windows styles are split off; weights stay in the family ("Arial Black"). */
+function splitFace(face) {
+  face = (face || "").trim();
+  for (const style of ["Bold Italic", "Regular", "Italic", "Bold"]) {
+    if (face.toLowerCase().endsWith(" " + style.toLowerCase())) {
+      return { family: face.slice(0, face.length - style.length - 1).trim(), style };
+    }
+  }
+  return { family: face, style: "Regular" };
+}
+
+const faceOf = (l) => (l.font_style && l.font_style !== "Regular" ? `${l.font_family} ${l.font_style}` : l.font_family || "Arial Black");
+
+function hexToRgba(hex, a) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  const n = m ? parseInt(m[1], 16) : 0;
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+let idCount = 0;
+const newId = (prefix) => prefix + Date.now().toString(36) + (idCount++).toString(36);
+
+const DEFAULT_OUTLINE_TEXT = { enabled: true, color: "#000000", width: 0.006 };
+const DEFAULT_OUTLINE_IMAGE = { enabled: false, color: "#FFFFFF", width: 0.006 };
+const DEFAULT_SHADOW = { enabled: false, color: "#000000", opacity: 0.6, offset_x: 0.004, offset_y: 0.006, blur: 0.008 };
+
+function newTextLayer() {
+  return {
+    type: "text", id: newId("t"), visible: true,
+    text: NEW_TEXT, follow_name: false,
+    font_family: "Arial Black", font_style: "Regular", size: 0.12, color: "#FFFFFF",
+    align: "center", line_spacing: 1.0, x: 0.5, y: 0.5, rotation: 0,
+    outline: { ...DEFAULT_OUTLINE_TEXT },
+    shadow: { ...DEFAULT_SHADOW },
+  };
+}
+
+function newImageLayer(file) {
+  return {
+    type: "image", id: newId("i"), visible: true,
+    file, x: 0.5, y: 0.5, width: 0.15, rotation: 0,
+    outline: { ...DEFAULT_OUTLINE_IMAGE },
+  };
+}
+
+const isEmptyText = (l) => l.type === "text" && !l.follow_name && !(l.text || "").trim();
+
+/** Layers read from a file (working layout or preset): known types only, every layer with an id, no empty text. */
+function readLayers(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list
+    .filter((l) => l && typeof l === "object" && (l.type === "text" || l.type === "image") && !isEmptyText(l))
+    .map((l) => {
+      const copy = clone(l);
+      if (typeof copy.id !== "string" || !copy.id || seen.has(copy.id)) copy.id = newId(copy.type === "text" ? "t" : "i");
+      seen.add(copy.id);
+      return copy;
+    });
+}
+
+/** Layers as written to a layout or preset: empty text layers are never written; Use name text is the Name. */
+function layersForSave(list, name) {
+  return clone(list)
+    .filter((l) => !isEmptyText(l))
+    .map((l) => { if (l.type === "text" && l.follow_name) l.text = name; return l; });
 }
 
 // ---------------------------------------------------------------- store
@@ -158,7 +244,16 @@ const store = {
     overlays: { ...DEFAULT_OVERLAYS },
     overlaysOn: true,        // the pill's master switch; the individual switches are kept as they are
     mapName: "",
-    working: {},             // current_layout.json as read: layers etc. are kept for Phase 2
+    layers: { thumb: [], preview: [], youtube: [] },  // each format keeps its own text and image layers
+    presets: { thumb: "", preview: "", youtube: "" }, // the preset each format's layers came from
+    selectedId: null,        // the selected layer (in the current format)
+    editingId: null,         // the text layer being typed into on screen
+    editStartText: "",       // its text when typing began, for Undo
+    removed: null,           // { format, index, layer, n }: an emptied text layer, for "Text removed · Undo"
+    recentColours: [],
+    snap: true,              // layers snap to the crop's edges, centre and margins while dragged (Shift = free)
+    snapLines: null,         // { x: [px], y: [px] } in the crop, while a drag is snapped
+    workingExtra: {},        // fields in current_layout.json this version doesn't use, kept on save
     uiExtra: {},             // fields in ui_settings.json this version doesn't use, kept on save
     restored: false,
     uiRestored: false,
@@ -204,16 +299,22 @@ function scheduleUiSave() {
       ...s.uiExtra, format_version: 1,
       open: s.open, collapsed: s.collapsed, format: s.format, thumbCropX: s.thumbCropX,
       dock: { docked: s.docked, x: s.undockedPos.x, y: s.undockedPos.y },
-      overlays: s.overlays, overlaysOn: s.overlaysOn,
+      overlays: s.overlays, overlaysOn: s.overlaysOn, recentColours: s.recentColours, snap: s.snap,
     }));
   }, 400);
 }
 
+/** current_layout.json (PMO's own file): the Name, and each format's layers and preset. */
 let workTimer = null;
 function scheduleWorkingSave() {
   if (!store.s.restored) return;
   if (workTimer) clearTimeout(workTimer);
-  workTimer = setTimeout(() => api.trigger(G, "saveWorking", JSON.stringify({ ...store.s.working, map_name: store.s.mapName.trim() })), 600);
+  workTimer = setTimeout(() => {
+    const s = store.s;
+    const formats = {};
+    for (const f of FORMATS) formats[f.key] = { preset: s.presets[f.key] || "", layers: s.layers[f.key] || [] };
+    api.trigger(G, "saveWorking", JSON.stringify({ ...s.workingExtra, format_version: 2, map_name: s.mapName.trim(), formats }));
+  }, 600);
 }
 
 function setOverlay(key, value) {
@@ -222,8 +323,124 @@ function setOverlay(key, value) {
 }
 
 function setFormat(format) {
+  if (format === store.s.format) return;
+  deselect();
   store.set({ format });
   scheduleUiSave();
+}
+
+// ---------------------------------------------------------------- layer actions
+
+const currentLayers = () => store.s.layers[store.s.format] || [];
+const findLayer = (id) => currentLayers().find((l) => l.id === id);
+
+/** Changes one format's layer list (the current one unless given). fn gets a copy and may return a new list. */
+function setLayers(fn, format = store.s.format) {
+  store.set((s) => {
+    const list = clone(s.layers[format] || []);
+    return { layers: { ...s.layers, [format]: fn(list) || list } };
+  });
+  scheduleWorkingSave();
+}
+
+function updateLayer(id, fn) {
+  setLayers((list) => list.map((l) => (l.id === id ? fn(l) || l : l)));
+}
+
+function selectLayer(id) {
+  if (store.s.editingId && store.s.editingId !== id) finishEdit();
+  // A drag doesn't move focus, so a text box (the Name field, font search) could keep the arrow keys.
+  if (store.s.editingId !== id && isTyping()) { try { document.activeElement.blur(); } catch (e) { /* keep */ } }
+  if (store.s.selectedId !== id) store.set({ selectedId: id });
+}
+
+function deselect() {
+  if (store.s.editingId) finishEdit();
+  if (store.s.selectedId) store.set({ selectedId: null });
+}
+
+/** Double-click on text: type into it on screen. */
+function startEdit(id) {
+  const l = findLayer(id);
+  if (!l || l.type !== "text" || l.follow_name) return;
+  store.set({ selectedId: id, editingId: id, editStartText: l.text || "" });
+}
+
+/** Typing ends. A text layer whose text was cleared is removed, with "Text removed · Undo" for about 5 seconds. */
+let removedCount = 0;
+function finishEdit() {
+  const s = store.s;
+  const id = s.editingId;
+  if (!id) return;
+  store.set({ editingId: null });
+  const l = findLayer(id);
+  if (!l || !isEmptyText(l)) return;
+  const index = currentLayers().findIndex((x) => x.id === id);
+  // Undo brings it back with its text settings, and the text it had before it was cleared.
+  const layer = { ...clone(l), text: s.editStartText.trim() ? s.editStartText : NEW_TEXT };
+  setLayers((list) => list.filter((x) => x.id !== id));
+  store.set({ selectedId: null, removed: { format: s.format, index, layer, n: ++removedCount } });
+}
+
+function undoRemove() {
+  const r = store.s.removed;
+  if (!r) return;
+  setLayers((list) => { list.splice(clamp(r.index, 0, list.length), 0, r.layer); return list; }, r.format);
+  store.set({ removed: null });
+  if (r.format === store.s.format) selectLayer(r.layer.id);
+}
+
+/** Adds a layer to the current format, selects it, and makes sure text and images are showing. */
+function addLayer(layer) {
+  deselect();
+  setLayers((list) => { list.push(layer); return list; });
+  store.set((s) => ({ selectedId: layer.id, overlaysOn: true, overlays: { ...s.overlays, logo_text: true } }));
+  scheduleUiSave();
+}
+
+function deleteLayer(id) {
+  setLayers((list) => list.filter((l) => l.id !== id));
+  if (store.s.selectedId === id) store.set({ selectedId: null, editingId: null });
+}
+
+/** d = +1 brings forward (later in the list = in front), -1 sends back. */
+function moveLayer(id, d) {
+  setLayers((list) => {
+    const i = list.findIndex((l) => l.id === id), j = i + d;
+    if (i < 0 || j < 0 || j >= list.length) return list;
+    const t = list[i]; list[i] = list[j]; list[j] = t;
+    return list;
+  });
+}
+
+function duplicateLayer(id) {
+  const l = findLayer(id);
+  if (!l) return;
+  const copy = { ...clone(l), id: newId(l.type === "text" ? "t" : "i"), x: round(num(l.x, 0.5) + 0.03), y: round(num(l.y, 0.5) + 0.03) };
+  setLayers((list) => { list.splice(list.findIndex((x) => x.id === id) + 1, 0, copy); return list; });
+  store.set({ selectedId: copy.id });
+}
+
+// ---------------------------------------------------------------- presets
+
+/** Presets for this format, plus those without a format (older ones, or from ModShot), which fit any. */
+const presetsFor = (server, format) => (server.presets || []).filter((p) => p && (!p.format || p.format === format));
+
+function applyPreset(p) {
+  deselect();
+  const layers = readLayers(p.layers);
+  store.set((s) => ({ layers: { ...s.layers, [s.format]: layers }, presets: { ...s.presets, [s.format]: p.preset || "" } }));
+  scheduleWorkingSave();
+}
+
+/** Saves the current format's layers as a preset with that format. The C# side adds the fixed fields. */
+function savePreset(name) {
+  const s = store.s;
+  const n = name.trim();
+  if (!n) return;
+  api.trigger(G, "savePreset", JSON.stringify({ name: n, layout: { preset: n, format: s.format, layers: layersForSave(currentLayers(), "") } }));
+  store.set((st0) => ({ presets: { ...st0.presets, [st0.format]: n } }));
+  scheduleWorkingSave();
 }
 
 function cycleFormat() {
@@ -237,11 +454,11 @@ function cycleFormat() {
 function captureLayout() {
   const s = store.s;
   return {
-    preset: "",
+    preset: s.presets[s.format] || "",
     format: s.format,
     crop: cropFor(s.format, s.thumbCropX),
     overlays: overlaysFor(s.format, s.overlays),
-    layers: [], // text and images arrive in Phase 2
+    layers: layersForSave(currentLayers(), s.mapName.trim()),
   };
 }
 
@@ -262,6 +479,7 @@ function togglePanelHidden() {
 }
 
 function capture() {
+  deselect(); // ends typing, so an emptied text layer isn't captured
   const s = store.s;
   // Max detail moves to Options in Phase 3; until then captures never change the level of detail.
   api.trigger(G, "capture", JSON.stringify({ name: s.mapName, layout: captureLayout(), options: { maxDetail: false } }));
@@ -526,6 +744,157 @@ function Row({ checked, onToggle, label, group, children }) {
       children ? h("div", { style: { display: "flex", alignItems: "center", marginLeft: "auto" } }, children) : null));
 }
 
+/** A small button in the game's tab-button style, for rows and the layer toolbar. */
+function SmallButton({ selected, tip, onClick, children, style }) {
+  return h(Tip, { tip },
+    h("button", {
+      className: cx(cls.photo.tabButton, selected && "selected"),
+      onClick,
+      style: {
+        width: "auto", minWidth: "28rem", height: "28rem", padding: "0 8rem", margin: "0 0 0 4rem", borderRadius: "3rem",
+        display: "flex", alignItems: "center", justifyContent: "center", flex: "0 0 auto",
+        color: "#FFFFFF", fontSize: "11rem", fontWeight: "bold", textTransform: "uppercase", whiteSpace: "nowrap", ...style,
+      },
+    }, children));
+}
+
+/** Folder icon, drawn with bars. */
+function FolderIcon() {
+  return h("div", { style: { position: "relative", width: "16rem", height: "13rem" } },
+    h("div", { style: { position: "absolute", left: 0, top: 0, width: "7rem", height: "4rem", backgroundColor: "#FFFFFF", borderRadius: "1rem" } }),
+    h("div", { style: { position: "absolute", left: 0, top: "3rem", width: "16rem", height: "10rem", border: "2rem solid #FFFFFF", borderRadius: "1rem" } }));
+}
+
+const POP = { backgroundColor: "rgba(0,0,0,0.45)", border: "1rem solid rgba(255,255,255,0.25)", borderRadius: "3rem" };
+const SMALL_TEXT = { fontSize: "12rem", color: "rgba(255,255,255,0.65)" };
+const FIELD = {
+  height: "28rem", padding: "0 8rem", fontSize: "13rem", color: "#FFFFFF",
+  backgroundColor: "rgba(0,0,0,0.35)", border: "2rem solid rgba(255,255,255,0.6)", borderRadius: "0",
+};
+
+/** The files in the shared Images folder, with Open folder and Refresh. */
+function ImageList({ server, current, onPick }) {
+  const images = server.images || [];
+  return h("div", { style: { ...POP, padding: "4rem 0" } },
+    h("div", { style: { ...SMALL_TEXT, padding: "2rem 10rem 4rem", textTransform: "uppercase", fontSize: "11rem" } }, "Images folder"),
+    images.length === 0 ? h("div", { style: { ...SMALL_TEXT, padding: "4rem 10rem" } }, "No images yet. Put PNG or JPG files in the Images folder, then press Refresh.") : null,
+    h("div", { style: { maxHeight: "220rem", overflowY: "auto" } },
+      images.map((f) => h("div", {
+        key: f, onClick: () => onPick(f),
+        style: {
+          display: "flex", alignItems: "center", padding: "4rem 10rem", fontSize: "13rem", color: "#FFFFFF", cursor: "pointer",
+          backgroundColor: f === current ? "rgba(76,179,230,0.35)" : "transparent",
+        },
+      },
+      h("img", { src: (server.imageHost || "") + encodeURIComponent(f) + "?r=" + (server.revision || 0), style: { width: "24rem", height: "24rem", marginRight: "8rem", objectFit: "contain" } }),
+      h("div", { style: { overflow: "hidden", whiteSpace: "nowrap" } }, f)))),
+    h("div", { style: { display: "flex", padding: "6rem 6rem 2rem" } },
+      h(SmallButton, { onClick: () => api.trigger(G, "openFolder", "images") }, "Open folder"),
+      h(SmallButton, { onClick: () => api.trigger(G, "refresh") }, "Refresh")));
+}
+
+function Stepper({ value, onChange, step, min, max, format }) {
+  return h("div", { style: { display: "flex", alignItems: "center" } },
+    h(SmallButton, { onClick: () => onChange(round(clamp(value - step, min, max))) }, "−"),
+    h("div", { style: { width: "52rem", textAlign: "center", fontSize: "13rem", color: "#FFFFFF" } }, format(value)),
+    h(SmallButton, { onClick: () => onChange(round(clamp(value + step, min, max))) }, "+"));
+}
+
+// ---------------------------------------------------------------- colour picker (as in 0.3.0)
+
+const SWATCHES = ["#FFFFFF", "#000000", "#FFD23F", "#FF5A36", "#4CB3E6", "#7BD88F"];
+const ACCENT = "#4CB3E6";
+
+function hexToHsv(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  const n = m ? parseInt(m[1], 16) : 0xffffff;
+  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  let hue = 0;
+  if (d) {
+    if (max === r) hue = ((g - b) / d) % 6;
+    else if (max === g) hue = (b - r) / d + 2;
+    else hue = (r - g) / d + 4;
+    hue = (hue * 60 + 360) % 360;
+  }
+  return { h: hue, s: max ? d / max : 0, v: max };
+}
+
+function hsvToHex(hue, sat, val) {
+  const c = val * sat, x = c * (1 - Math.abs(((hue / 60) % 2) - 1)), m = val - c;
+  const [r, g, b] = hue < 60 ? [c, x, 0] : hue < 120 ? [x, c, 0] : hue < 180 ? [0, c, x] : hue < 240 ? [0, x, c] : hue < 300 ? [x, 0, c] : [c, 0, x];
+  const to = (v) => Math.round((v + m) * 255).toString(16).padStart(2, "0");
+  return ("#" + to(r) + to(g) + to(b)).toUpperCase();
+}
+
+function rememberColour(c) {
+  const list = [c, ...store.s.recentColours.filter((x) => x !== c)].slice(0, 8);
+  store.set({ recentColours: list });
+  scheduleUiSave();
+}
+
+/** Shade square, hue slider, hex box, swatches and the last 8 colours used. */
+function ColourPicker({ value, onChange }) {
+  const [draft, setDraft] = React.useState(value);
+  const [hsv, setHsv] = React.useState(() => hexToHsv(value));
+  const squareEl = React.useRef(null);
+  const hueEl = React.useRef(null);
+  const lastPicked = React.useRef(value);
+  const recent = useStore().recentColours;
+  React.useEffect(() => { setDraft(value); if ((value || "").toUpperCase() !== hsvToHex(hsv.h, hsv.s, hsv.v)) setHsv(hexToHsv(value)); }, [value]);
+
+  const pick = (c, remember) => { lastPicked.current = c; onChange(c); if (remember) rememberColour(c); };
+  const fromSquare = (ev) => {
+    const r = squareEl.current.getBoundingClientRect();
+    const sat = clamp((ev.clientX - r.left) / r.width, 0, 1), val = clamp(1 - (ev.clientY - r.top) / r.height, 0, 1);
+    setHsv((o) => { const n = { ...o, s: sat, v: val }; pick(hsvToHex(n.h, n.s, n.v)); return n; });
+  };
+  const fromHue = (ev) => {
+    const r = hueEl.current.getBoundingClientRect();
+    const hue = clamp((ev.clientX - r.left) / r.width, 0, 0.9999) * 360;
+    setHsv((o) => { const n = { ...o, h: hue }; pick(hsvToHex(n.h, n.s, n.v)); return n; });
+  };
+  const drag = (handler) => (e) => { handler(e); startDrag(e, (ev) => handler(ev), () => rememberColour(lastPicked.current || value)); };
+
+  const sw = (c, key) => h("div", {
+    key, onClick: () => pick(c, true),
+    style: {
+      width: "22rem", height: "22rem", marginRight: "4rem", marginBottom: "4rem", borderRadius: "3rem", backgroundColor: c, cursor: "pointer",
+      border: `2rem solid ${value && value.toUpperCase() === c ? ACCENT : "rgba(255,255,255,0.25)"}`,
+    },
+  });
+
+  return h("div", { style: { width: "280rem" } },
+    h("div", {
+      ref: squareEl, onMouseDown: drag(fromSquare),
+      style: { position: "relative", width: "100%", height: "120rem", borderRadius: "3rem", backgroundColor: hsvToHex(hsv.h, 1, 1), cursor: "crosshair", overflow: "hidden" },
+    },
+      h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, background: "linear-gradient(to right, #FFFFFF, rgba(255,255,255,0))" } }),
+      h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, background: "linear-gradient(to bottom, rgba(0,0,0,0), #000000)" } }),
+      h("div", { style: { position: "absolute", left: `calc(${hsv.s * 100}% - 6rem)`, top: `calc(${(1 - hsv.v) * 100}% - 6rem)`, width: "12rem", height: "12rem", borderRadius: "6rem", border: "2rem solid #FFFFFF", pointerEvents: "none" } })),
+    h("div", {
+      ref: hueEl, onMouseDown: drag(fromHue),
+      style: {
+        position: "relative", width: "100%", height: "14rem", marginTop: "6rem", marginBottom: "6rem", borderRadius: "7rem", cursor: "pointer",
+        background: "linear-gradient(to right, #FF0000, #FFFF00, #00FF00, #00FFFF, #0000FF, #FF00FF, #FF0000)",
+      },
+    },
+      h("div", { style: { position: "absolute", left: `calc(${(hsv.h / 360) * 100}% - 4rem)`, top: "-2rem", width: "8rem", height: "18rem", borderRadius: "3rem", border: "2rem solid #FFFFFF", pointerEvents: "none" } })),
+    h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap" } },
+      SWATCHES.map((c) => sw(c, "s" + c)),
+      h("input", {
+        style: { ...FIELD, width: "84rem", height: "24rem", marginBottom: "4rem", marginLeft: "auto" }, value: draft,
+        onChange: (e) => {
+          const v = e.target.value;
+          setDraft(v);
+          if (/^#[0-9a-fA-F]{6}$/.test(v)) pick(v.toUpperCase(), true);
+        },
+      })),
+    recent.length ? h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap" } },
+      h("div", { style: { ...SMALL_TEXT, marginRight: "6rem", marginBottom: "4rem" } }, "Recent"),
+      recent.map((c) => sw(c, "r" + c))) : null);
+}
+
 // ---------------------------------------------------------------- panel
 
 function Header() {
@@ -566,10 +935,11 @@ function NameRow() {
     }));
 }
 
-function OverlayRows() {
+function OverlayRows({ server }) {
   const s = useStore();
   const o = s.overlays;
   const [guidesOpen, setGuidesOpen] = React.useState(false);
+  const [imagesOpen, setImagesOpen] = React.useState(false);
   const guide = GUIDE_TYPES.find((g) => g.value === o.guides) || GUIDE_TYPES[0];
   const flip = (key) => () => setOverlay(key, !o[key]);
   const rows = OVERLAY_ROWS.filter((r) => r.formats.includes(s.format));
@@ -587,10 +957,66 @@ function OverlayRows() {
             onPick: (v) => { setOverlay("guides", v); if (!o.guidesOn) setOverlay("guidesOn", true); setGuidesOpen(false); },
           }) : null);
       }
+      if (r.key === "logo_text") {
+        return h(React.Fragment, { key: r.key },
+          h(Row, { label: r.label, checked: !!o[r.key], onToggle: flip(r.key) },
+            h(SmallButton, { tip: "Add a text layer", onClick: () => { setImagesOpen(false); addLayer(newTextLayer()); } }, "+ Text"),
+            h(SmallButton, { tip: "Add an image from the Images folder", selected: imagesOpen, onClick: () => setImagesOpen(!imagesOpen) }, "+ Image")),
+          imagesOpen ? h("div", { style: { margin: "0 0 6rem 30rem" } },
+            h(ImageList, { server, onPick: (f) => { setImagesOpen(false); addLayer(newImageLayer(f)); } })) : null,
+          h(Tip, { tip: "Dragged text and images snap to the crop's edges, centre and margins. Hold Shift to drag freely." },
+            h("div", null, h(Row, { label: "Snap to edges and centre", checked: s.snap, onToggle: () => { store.set({ snap: !s.snap }); scheduleUiSave(); } }))));
+      }
       else if (r.key === "crop_tint") control = h(OpacitySlider, { value: o.crop_tint_opacity, onChange: (v) => setOverlay("crop_tint_opacity", v) });
       else if (r.key === "timestamp_zone") control = h(TinyTimestamp, null);
       return h(Row, { key: r.key, label: r.label, checked: !!o[r.key], onToggle: flip(r.key) }, control);
     }));
+}
+
+/** Preset: pick one for this format, + saves this format's layers as a preset, and the Images folder button. */
+function PresetRow({ server }) {
+  const s = useStore();
+  const [open, setOpen] = React.useState(false);
+  const [naming, setNaming] = React.useState(false);
+  const [name, setName] = React.useState("");
+  const [confirmDelete, setConfirmDelete] = React.useState("");
+  const list = presetsFor(server, s.format);
+  const current = s.presets[s.format] || "";
+  const exists = (n) => (server.presets || []).some((p) => (p.preset || "").toLowerCase() === n.trim().toLowerCase());
+  const save = () => { if (!name.trim()) return; savePreset(name); setNaming(false); setName(""); };
+
+  return h(React.Fragment, null,
+    h(Row, { label: "Preset" },
+      h(DropdownButton, { label: current || "None", open, onClick: () => { setOpen(!open); setNaming(false); setConfirmDelete(""); } }),
+      h(SmallButton, { tip: "Save this format's text and images as a preset", selected: naming, onClick: () => { setNaming(!naming); setOpen(false); setName(current); } }, "+"),
+      h(SmallButton, { tip: "Open the Images folder", onClick: () => api.trigger(G, "openFolder", "images") }, h(FolderIcon, null))),
+    open ? h("div", { style: { ...POP, margin: "0 0 6rem 30rem", padding: "4rem 0" } },
+      list.length === 0 ? h("div", { style: { ...SMALL_TEXT, padding: "4rem 10rem" } }, "No presets for this format yet. Press + to save one.") : null,
+      list.map((p) => h("div", {
+        key: p.preset,
+        style: { display: "flex", alignItems: "center", backgroundColor: p.preset === current ? "rgba(76,179,230,0.35)" : "transparent" },
+      },
+      h("div", {
+        onClick: () => { applyPreset(p); setOpen(false); setConfirmDelete(""); },
+        style: { flex: "1 1 auto", padding: "5rem 10rem", fontSize: "13rem", color: "#FFFFFF", cursor: "pointer", overflow: "hidden", whiteSpace: "nowrap" },
+      }, p.preset, p.format ? null : h("span", { style: { ...SMALL_TEXT, marginLeft: "6rem" } }, "any format")),
+      h(SmallButton, {
+        tip: "Delete this preset",
+        style: { marginRight: "6rem", color: confirmDelete === p.preset ? "#FF6B6B" : "#FFFFFF" },
+        onClick: () => {
+          if (confirmDelete === p.preset) { api.trigger(G, "deletePreset", p.preset); setConfirmDelete(""); }
+          else setConfirmDelete(p.preset);
+        },
+      }, confirmDelete === p.preset ? "Delete?" : "×")))) : null,
+    naming ? h("div", { style: { display: "flex", alignItems: "center", margin: "0 0 6rem 30rem" } },
+      h("input", {
+        value: name, placeholder: "Preset name",
+        onChange: (e) => setName(e.target.value),
+        onKeyDown: (e) => { if (e.key === "Enter") save(); },
+        style: { ...FIELD, flex: "1 1 auto", width: "auto" },
+      }),
+      h(SmallButton, { onClick: save }, name.trim() && exists(name) ? "Replace" : "Save"),
+      h(SmallButton, { onClick: () => setNaming(false) }, "Cancel")) : null);
 }
 
 /** The bottom row: identical in the open panel and on its own as the pill. */
@@ -743,7 +1169,8 @@ function Panel({ server }) {
   const body = s.collapsed ? null : h("div", { key: "body", style: { flex: "0 1 auto", minHeight: 0, overflowY: "auto", padding: "0 10rem 8rem 10rem" } },
     h(FormatTabs, null),
     h(NameRow, null),
-    h(OverlayRows, null));
+    h(OverlayRows, { server }),
+    h(PresetRow, { server }));
   const header = s.collapsed ? null : h(Header, { key: "header" });
   const content = (key, ...children) => h("div", { key, className: cls.panelTheme.content, style: { display: "flex", flexDirection: "column", minHeight: 0, flex: "0 1 auto" } }, children);
   const msg = message ? h("div", { key: "msg", style: openDown ? { marginTop: "6rem" } : null }, h(Toast, message)) : null;
@@ -770,6 +1197,7 @@ function Panel({ server }) {
     dockSpot,
     h("div", {
       className: cx(cls.panel.panel),
+      "data-pmo-keep": "1", // clicks in the panel keep the selected layer selected
       onMouseDown: (e) => e.stopPropagation(),
       style: { position: "absolute", left: pill.left + "px", width: width + "px", display: "flex", flexDirection: "column", pointerEvents: "auto", ...style },
     }, parts));
@@ -886,15 +1314,536 @@ function CropHandle({ frame, crop }) {
     h(MaskIcon, { src: "Media/Glyphs/ThickStrokeArrowRight.svg", size: "12px", opacity: 0.9 })));
 }
 
-function Overlays() {
+// ---------------------------------------------------------------- text and image layers on screen
+
+// The selected layer's box on screen, so the toolbar can follow it.
+let selectedBodyEl = null;
+
+function SelectHandle({ style, onMouseDown, round: isRound }) {
+  return h("div", {
+    onMouseDown,
+    style: {
+      position: "absolute", width: "10px", height: "10px", backgroundColor: "#FFFFFF", border: `2px solid ${ACCENT}`,
+      borderRadius: isRound ? "7px" : "0", pointerEvents: "auto", cursor: "pointer", ...style,
+    },
+  });
+}
+
+/**
+ * One layer, drawn in a stand-in font (the layer records the real one). The anchor is (x, y) in the crop;
+ * text hangs from its alignment edge, images from their centre; rotation is around the anchor.
+ */
+function LayerView({ layer, cw, ch, cropRef, selected, editing, interactive, imageHost, revision, mapName }) {
+  const [broken, setBroken] = React.useState(false);
+  const [ratio, setRatio] = React.useState(0); // image height / width, once it has loaded
+  const bodyRef = React.useRef(null);
+  const imgRef = React.useRef(null);
+  React.useEffect(() => { setBroken(false); setRatio(0); }, [layer.file, revision]);
+  React.useEffect(() => {
+    // If the load event didn't give the size, measure the drawn picture.
+    const im = imgRef.current;
+    if (!ratio && im && im.offsetWidth > 0 && im.offsetHeight > 0) setRatio(im.offsetHeight / im.offsetWidth);
+  });
+  if (layer.visible === false) return null;
+
+  const ax = num(layer.x, 0.5) * cw, ay = num(layer.y, 0.5) * ch;
+  const anchorOnScreen = () => {
+    const r = cropRef.current ? cropRef.current.getBoundingClientRect() : { left: 0, top: 0 };
+    return { x: r.left + ax, y: r.top + ay };
+  };
+  const left = (e) => e.button === undefined || e.button === 0;
+
+  const onBodyDown = (e) => {
+    if (!interactive || editing || !left(e)) return;
+    selectLayer(layer.id);
+    const x0 = num(layer.x, 0.5), y0 = num(layer.y, 0.5);
+    // The layer's box in the crop when the drag starts, for snapping its edges and centre.
+    let b0 = null;
+    if (bodyRef.current && cropRef.current) {
+      const r = bodyRef.current.getBoundingClientRect(), c = cropRef.current.getBoundingClientRect();
+      b0 = { l: r.left - c.left, t: r.top - c.top, r: r.right - c.left, b: r.bottom - c.top };
+    }
+    let lastLines = "";
+    startDrag(e, (ev, dx, dy) => {
+      const sn = b0 && store.s.snap && !ev.shiftKey ? snapMove(b0, dx, dy, cw, ch) : null;
+      if (sn) { dx += sn.dx; dy += sn.dy; }
+      const lines = sn ? { x: sn.x, y: sn.y } : null;
+      const key = JSON.stringify(lines);
+      if (key !== lastLines) { lastLines = key; store.set({ snapLines: lines }); }
+      updateLayer(layer.id, (l) => {
+        l.x = round(clamp(x0 + dx / cw, -0.5, 1.5));
+        l.y = round(clamp(y0 + dy / ch, -0.5, 1.5));
+      });
+    }, () => store.set({ snapLines: null }));
+  };
+
+  // Corners resize: text size or image width scales with the distance from the anchor.
+  const onResizeDown = (e) => {
+    if (!left(e)) return;
+    const a = anchorOnScreen();
+    const d0 = Math.max(4, Math.hypot(e.clientX - a.x, e.clientY - a.y));
+    const key = layer.type === "text" ? "size" : "width";
+    const v0 = num(layer[key], key === "size" ? 0.12 : 0.15);
+    startDrag(e, (ev) => updateLayer(layer.id, (l) => {
+      const d = Math.hypot(ev.clientX - a.x, ev.clientY - a.y);
+      l[key] = round(clamp((v0 * d) / d0, 0.01, 2));
+    }));
+  };
+
+  // The round handle rotates around the anchor: 5° steps, Shift = free.
+  const onRotateDown = (e) => {
+    if (!left(e)) return;
+    const a = anchorOnScreen();
+    const angle = (ev) => (Math.atan2(ev.clientY - a.y, ev.clientX - a.x) * 180) / Math.PI;
+    const a0 = angle(e), r0 = num(layer.rotation, 0);
+    startDrag(e, (ev) => updateLayer(layer.id, (l) => {
+      let deg = r0 + angle(ev) - a0;
+      if (!ev.shiftKey) deg = Math.round(deg / 5) * 5;
+      l.rotation = normAngle(deg);
+    }));
+  };
+
+  let body;
+  let shiftX = "-50%";
+  if (layer.type === "text") {
+    const px = num(layer.size, 0.12) * ch;
+    const showName = !!layer.follow_name;
+    const faint = showName && !mapName; // a Use name layer with the Name field empty: a faint "Name", still selectable
+    const text = showName ? mapName || "Name" : layer.text || "";
+    const o = layer.outline || {};
+    const sh = layer.shadow || {};
+    const shadow = sh.enabled
+      ? `${num(sh.offset_x, 0) * ch}px ${num(sh.offset_y, 0) * ch}px ${num(sh.blur, 0) * ch}px ${hexToRgba(sh.color, num(sh.opacity, 0.6))}`
+      : "none";
+    shiftX = layer.align === "left" ? "0%" : layer.align === "right" ? "-100%" : "-50%";
+    const lineH = px * 1.2 * num(layer.line_spacing, 1);
+    const textStyle = {
+      fontSize: px + "px", lineHeight: lineH + "px", whiteSpace: "pre", textAlign: layer.align || "center", fontWeight: "bold",
+    };
+    // Gameface ignores -webkit-text-stroke, so the outline is a ring of offset copies with the text on top.
+    const ow = o.enabled && !editing ? Math.max(1, num(o.width, 0) * ch) : 0;
+    const offsets = [];
+    if (ow > 0) {
+      for (const r of ow > 5 ? [ow, ow / 2] : [ow]) {
+        const steps = r > 3 ? 16 : 8;
+        for (let k = 0; k < steps; k++) {
+          const a = (k / steps) * Math.PI * 2;
+          offsets.push([Math.cos(a) * r, Math.sin(a) * r]);
+        }
+      }
+    }
+    body = h("div", { style: { position: "relative", minWidth: px * 0.6 + "px", minHeight: lineH + "px", opacity: faint ? 0.4 : 1 } },
+      offsets.map(([dx, dy], k) => h("div", {
+        key: k,
+        style: { ...textStyle, position: "absolute", left: dx + "px", top: dy + "px", color: o.color || "#000000", textShadow: shadow },
+      }, text)),
+      // While typing, this copy only sizes the box; the text box on top shows the text.
+      h("div", { style: { ...textStyle, position: "relative", color: layer.color || "#FFFFFF", textShadow: ow > 0 ? "none" : shadow, opacity: editing ? 0 : 1 } }, text || " "),
+      editing ? h("textarea", {
+        ref: (el) => {
+          if (el && !el.__pmoFocused) {
+            el.__pmoFocused = true;
+            setTimeout(() => { try { el.focus(); el.select(); } catch (e) { /* keep */ } }, 0);
+          }
+        },
+        value: layer.text || "",
+        onChange: (e) => { const v = e.target.value; updateLayer(layer.id, (l) => { l.text = v; }); },
+        onBlur: finishEdit,
+        onMouseDown: (e) => e.stopPropagation(),
+        style: {
+          ...textStyle, position: "absolute", left: 0, top: 0, width: `calc(100% + ${px}px)`, height: "100%",
+          padding: 0, margin: 0, border: "none", backgroundColor: "rgba(0,0,0,0.25)", color: layer.color || "#FFFFFF",
+          overflow: "hidden", resize: "none", pointerEvents: "auto",
+        },
+      }) : null);
+  } else {
+    const w = num(layer.width, 0.15) * cw;
+    const src = imageHost + encodeURIComponent(layer.file || "") + "?r=" + revision;
+    body = broken
+      ? h("div", {
+        style: {
+          width: w + "px", height: w * 0.6 + "px", border: "2px solid #FFFFFF", backgroundColor: "rgba(0,0,0,0.4)", color: "#FFFFFF",
+          display: "flex", alignItems: "center", justifyContent: "center", fontSize: "13px", textAlign: "center",
+        },
+      }, "Missing image: " + (layer.file || ""))
+      : h("div", { style: { position: "relative", width: w + "px" } },
+        imageOutline(layer.outline, src, w, ratio, ch),
+        h("img", {
+          ref: imgRef, src,
+          onError: () => setBroken(true),
+          onLoad: (e) => {
+            const im = e.target;
+            const r = im && im.naturalWidth > 0 ? im.naturalHeight / im.naturalWidth : im && im.offsetWidth > 0 ? im.offsetHeight / im.offsetWidth : 0;
+            if (r > 0) setRatio(r);
+          },
+          style: { position: "relative", width: w + "px", display: "block" },
+        }));
+  }
+
+  const show = selected && interactive;
+  const corner = (key, pos) => h(SelectHandle, { key, style: pos, onMouseDown: onResizeDown });
+  return h("div", {
+    style: { position: "absolute", left: ax + "px", top: ay + "px", transform: `rotate(${num(layer.rotation, 0)}deg)`, transformOrigin: "0 0" },
+  },
+  h("div", {
+    "data-pmo-keep": "1",
+    ref: (el) => { bodyRef.current = el; if (el && show) selectedBodyEl = el; },
+    onMouseDown: onBodyDown,
+    onDoubleClick: interactive && layer.type === "text" ? () => startEdit(layer.id) : undefined,
+    style: {
+      position: "absolute", left: 0, top: 0, transform: `translate(${shiftX}, -50%)`,
+      pointerEvents: interactive ? "auto" : "none", cursor: interactive && !editing ? "move" : "default",
+    },
+  },
+  body,
+  show ? h("div", { style: { position: "absolute", left: "-6px", top: "-6px", right: "-6px", bottom: "-6px", border: `2px solid ${ACCENT}`, pointerEvents: "none" } }) : null,
+  show && !editing ? [
+    corner("c1", { left: "-12px", top: "-12px" }), corner("c2", { right: "-12px", top: "-12px" }),
+    corner("c3", { left: "-12px", bottom: "-12px" }), corner("c4", { right: "-12px", bottom: "-12px" }),
+    h("div", { key: "stem", style: { position: "absolute", left: "50%", top: "-34px", width: "2px", height: "28px", backgroundColor: ACCENT, pointerEvents: "none" } }),
+    h(SelectHandle, { key: "rot", round: true, style: { left: "calc(50% - 6px)", top: "-46px", width: "14px", height: "14px", marginLeft: "-1px" }, onMouseDown: onRotateDown }),
+  ] : null),
+  // The anchor: the point the layer is placed by (for text, its alignment edge).
+  show && layer.type === "text" ? h("div", {
+    style: { position: "absolute", left: "-5px", top: "-5px", width: "10px", height: "10px", borderRadius: "5px", backgroundColor: "#FFD23F", border: "1px solid #0B1218", pointerEvents: "none" },
+  }) : null);
+}
+
+/** Ring of offset copies of the image's shape in the outline colour (as for text: Gameface has no outline filter). */
+function imageOutline(outline, src, w, ratio, ch) {
+  const o = outline || {};
+  if (!o.enabled || !(ratio > 0)) return null;
+  const ow = Math.max(1, num(o.width, 0.006) * ch);
+  const out = [];
+  for (const r of ow > 5 ? [ow, ow / 2] : [ow]) {
+    const steps = r > 3 ? 16 : 8;
+    for (let k = 0; k < steps; k++) {
+      const a = (k / steps) * Math.PI * 2;
+      out.push(h("div", {
+        key: r + ":" + k,
+        style: {
+          position: "absolute", left: Math.cos(a) * r + "px", top: Math.sin(a) * r + "px", width: w + "px", height: w * ratio + "px",
+          backgroundColor: o.color || "#FFFFFF", maskImage: `url(${src})`, maskSize: "100% 100%", maskRepeat: "no-repeat",
+        },
+      }));
+    }
+  }
+  return out;
+}
+
+const SNAP_PX = 8;
+
+/** Snap targets along one side of the crop: its edges and centre, and the margins when they're showing. */
+function snapTargets(len) {
+  const s = store.s, t = [0, len / 2, len];
+  if (s.overlaysOn && s.overlays.margins) { const m = (len * s.overlays.margin_pct) / 100; t.push(m, len - m); }
+  return t;
+}
+
+/** Nearest snap along one axis for a box from a0 to a1 moved by d: its start, centre or end on a target. */
+function snapAxis(a0, a1, d, len) {
+  let best = null;
+  for (const edge of [a0, (a0 + a1) / 2, a1]) {
+    for (const t of snapTargets(len)) {
+      const gap = t - (edge + d);
+      if (Math.abs(gap) <= SNAP_PX && (!best || Math.abs(gap) < Math.abs(best.adj))) best = { adj: gap, at: t };
+    }
+  }
+  return best;
+}
+
+/** Extra movement that snaps the dragged box, and the lines to show (px in the crop). */
+function snapMove(b0, dx, dy, cw, ch) {
+  const sx = snapAxis(b0.l, b0.r, dx, cw), sy = snapAxis(b0.t, b0.b, dy, ch);
+  return { dx: sx ? sx.adj : 0, dy: sy ? sy.adj : 0, x: sx ? [sx.at] : [], y: sy ? [sy.at] : [] };
+}
+
+/** Follows the selected layer's box on screen each frame. */
+function useSelectedBox(id) {
+  const [box, setBox] = React.useState(null);
+  React.useEffect(() => {
+    let frame = 0, prev = "";
+    const tick = () => {
+      let b = null;
+      const el = selectedBodyEl;
+      if (el && el.isConnected !== false) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 || r.height > 0) b = { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) };
+      }
+      const key = b ? `${b.left},${b.top},${b.right},${b.bottom}` : "";
+      if (key !== prev) { prev = key; setBox(b); }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [id]);
+  return box;
+}
+
+/** A 32 × 32 toolbar button. */
+function ToolButton({ selected, tip, onClick, children, style }) {
+  return h(SmallButton, { selected, tip, onClick, style: { width: "32rem", minWidth: "32rem", height: "32rem", padding: 0, ...style } }, children);
+}
+
+const Sep = () => h("div", { style: { width: "1rem", height: "24rem", margin: "0 4rem 0 8rem", backgroundColor: "rgba(255,255,255,0.2)" } });
+
+/** Three bars, aligned left, centre or right. */
+function AlignIcon({ align }) {
+  const bar = (key, w) => h("div", { key, style: { width: w + "rem", height: "2rem", margin: "1.5rem 0", backgroundColor: "#FFFFFF" } });
+  return h("div", { style: { display: "flex", flexDirection: "column", width: "14rem", alignItems: align === "left" ? "flex-start" : align === "right" ? "flex-end" : "center" } },
+    bar("a", 14), bar("b", 9), bar("c", 14), bar("d", 9));
+}
+
+/** "A" with a bar in the outline colour. */
+function OutlineIcon({ colour, on }) {
+  return h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center" } },
+    h("div", { style: { fontSize: "15rem", lineHeight: "15rem", fontWeight: "bold", color: "#FFFFFF" } }, "A"),
+    h("div", { style: { width: "14rem", height: "3rem", marginTop: "1rem", backgroundColor: on ? colour : "rgba(255,255,255,0.3)" } }));
+}
+
+/** Two squares, one offset behind: shadow. */
+function ShadowIcon() {
+  return h("div", { style: { position: "relative", width: "16rem", height: "16rem" } },
+    h("div", { style: { position: "absolute", left: "4rem", top: "4rem", width: "12rem", height: "12rem", backgroundColor: "rgba(255,255,255,0.45)" } }),
+    h("div", { style: { position: "absolute", left: 0, top: 0, width: "12rem", height: "12rem", border: "2rem solid #FFFFFF" } }));
+}
+
+/** Two outlined squares: duplicate. */
+function DuplicateIcon() {
+  return h("div", { style: { position: "relative", width: "16rem", height: "16rem" } },
+    h("div", { style: { position: "absolute", left: "4rem", top: 0, width: "12rem", height: "12rem", border: "2rem solid #FFFFFF" } }),
+    h("div", { style: { position: "absolute", left: 0, top: "4rem", width: "12rem", height: "12rem", border: "2rem solid #FFFFFF", backgroundColor: "rgba(30,39,52,1)" } }));
+}
+
+function FontList({ fonts, onPick }) {
+  const [q, setQ] = React.useState("");
+  const matches = React.useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return (fonts || []).filter((f) => !t || f.toLowerCase().includes(t)).slice(0, 10);
+  }, [q, fonts]);
+  return h("div", { style: { width: "280rem" } },
+    h("input", {
+      ref: (el) => { if (el && !el.__pmoFocused) { el.__pmoFocused = true; setTimeout(() => { try { el.focus(); } catch (e) { /* keep */ } }, 0); } },
+      value: q, placeholder: "Search fonts",
+      onChange: (e) => setQ(e.target.value),
+      onKeyDown: (e) => { if (e.key === "Enter" && q.trim()) onPick(matches[0] || q.trim()); },
+      style: { ...FIELD, width: "100%" },
+    }),
+    h("div", { style: { marginTop: "4rem" } },
+      q.trim() && !matches.some((f) => f.toLowerCase() === q.trim().toLowerCase())
+        ? h("div", { onClick: () => onPick(q.trim()), style: { padding: "4rem 6rem", cursor: "pointer", color: ACCENT, fontSize: "13rem" } }, `Use "${q.trim()}"`)
+        : null,
+      matches.map((f) => h("div", { key: f, onClick: () => onPick(f), style: { padding: "4rem 6rem", cursor: "pointer", fontSize: "13rem", color: "#FFFFFF" } }, f)),
+      (fonts || []).length === 0 ? h("div", { style: { ...SMALL_TEXT, padding: "4rem 6rem" } }, "Couldn't list the Windows fonts; type a font's name.") : null),
+    h("div", { style: { ...SMALL_TEXT, marginTop: "6rem" } }, "Shown in a stand-in font here; ModShot uses the real one."));
+}
+
+function OnOff({ on, onClick }) {
+  return h(SmallButton, { selected: on, onClick, style: { margin: 0, minWidth: "48rem" } }, on ? "On" : "Off");
+}
+
+function OutlineSettings({ value, onChange }) {
+  return h("div", null,
+    h("div", { style: { display: "flex", alignItems: "center", marginBottom: "8rem" } },
+      h("div", { style: { ...SMALL_TEXT, width: "60rem", textTransform: "uppercase" } }, "Outline"),
+      h(OnOff, { on: !!value.enabled, onClick: () => onChange({ ...value, enabled: !value.enabled }) }),
+      h("div", { style: { marginLeft: "auto" } },
+        h(Stepper, { value: num(value.width, 0.006), step: 0.001, min: 0.001, max: 0.05, format: (v) => (v * 100).toFixed(1) + "%", onChange: (v) => onChange({ ...value, enabled: true, width: v }) }))),
+    h(ColourPicker, { value: value.color || "#000000", onChange: (c) => onChange({ ...value, enabled: true, color: c }) }));
+}
+
+function ShadowSettings({ value, onChange }) {
+  const dist = num(value.offset_y, 0.006);
+  return h("div", null,
+    h("div", { style: { display: "flex", alignItems: "center", marginBottom: "6rem" } },
+      h("div", { style: { ...SMALL_TEXT, width: "60rem", textTransform: "uppercase" } }, "Shadow"),
+      h(OnOff, { on: !!value.enabled, onClick: () => onChange({ ...value, enabled: !value.enabled }) })),
+    h("div", { style: { display: "flex", alignItems: "center", marginBottom: "4rem" } },
+      h("div", { style: { ...SMALL_TEXT, width: "80rem" } }, "Distance"),
+      h(Stepper, {
+        value: dist, step: 0.002, min: 0, max: 0.05, format: (v) => (v * 100).toFixed(1) + "%",
+        // One distance moves the shadow down and to the right, with a matching blur.
+        onChange: (v) => onChange({ ...value, enabled: true, offset_x: round(v * 0.67), offset_y: v, blur: round(v * 1.33) }),
+      })),
+    h("div", { style: { display: "flex", alignItems: "center", marginBottom: "8rem" } },
+      h("div", { style: { ...SMALL_TEXT, width: "80rem" } }, "Opacity"),
+      h(Stepper, { value: num(value.opacity, 0.6), step: 0.1, min: 0.1, max: 1, format: (v) => Math.round(v * 100) + "%", onChange: (v) => onChange({ ...value, enabled: true, opacity: v }) })),
+    h(ColourPicker, { value: value.color || "#000000", onChange: (c) => onChange({ ...value, enabled: true, color: c }) }));
+}
+
+/** Changing alignment moves the anchor to the new edge, so the text stays where it is on screen. */
+function setAlign(layer, align, cw, ch) {
+  const factor = (a) => (a === "left" ? 0 : a === "right" ? 1 : 0.5);
+  const width = selectedBodyEl ? selectedBodyEl.offsetWidth || 0 : 0;
+  const shift = (factor(align) - factor(layer.align || "center")) * width;
+  const rad = (num(layer.rotation, 0) * Math.PI) / 180;
+  updateLayer(layer.id, (l) => {
+    l.align = align;
+    if (cw > 0 && ch > 0) {
+      l.x = round(num(l.x, 0.5) + (shift * Math.cos(rad)) / cw);
+      l.y = round(num(l.y, 0.5) + (shift * Math.sin(rad)) / ch);
+    }
+  });
+}
+
+/** Floating toolbar above (or below) the selected layer. Its settings open beside it, away from the layer. */
+function LayerToolbar({ server, layer, win, cw, ch }) {
+  const [pop, setPop] = React.useState(null);
+  React.useEffect(() => setPop(null), [layer.id]);
+  const box = useSelectedBox(layer.id);
+  // The toolbar's and its settings' real sizes (they follow the UI scale), so both stay on screen.
+  const barRef = React.useRef(null), paneRef = React.useRef(null);
+  const [dims, setDims] = React.useState({ bw: 0, bh: 0, pw: 0, ph: 0 });
+  React.useEffect(() => {
+    const b = barRef.current, p = paneRef.current;
+    const d = { bw: b ? b.offsetWidth : 0, bh: b ? b.offsetHeight : 0, pw: p ? p.offsetWidth : 0, ph: p ? p.offsetHeight : 0 };
+    if (d.bw !== dims.bw || d.bh !== dims.bh || d.pw !== dims.pw || d.ph !== dims.ph) setDims(d);
+  });
+  if (!box) return null;
+
+  const set = (fn) => updateLayer(layer.id, fn);
+  const toggle = (name) => setPop(pop === name ? null : name);
+  const isText = layer.type === "text";
+  const items = [];
+  if (isText) {
+    const o = { ...DEFAULT_OUTLINE_TEXT, enabled: false, ...(layer.outline || {}) };
+    const sh = { ...DEFAULT_SHADOW, ...(layer.shadow || {}) };
+    items.push(
+      h(SmallButton, {
+        key: "font", tip: "Font", selected: pop === "font", onClick: () => toggle("font"),
+        style: { margin: 0, width: "150rem", justifyContent: "space-between", textTransform: "none", fontWeight: "normal", fontSize: "13rem" },
+      }, h("div", { style: { overflow: "hidden", whiteSpace: "nowrap" } }, faceOf(layer)), h(MaskIcon, { src: "Media/Glyphs/StrokeArrowDown.svg", size: "10rem", opacity: 0.8 })),
+      h(ToolButton, { key: "colour", tip: "Colour", selected: pop === "colour", onClick: () => toggle("colour") },
+        h("div", { style: { width: "18rem", height: "18rem", borderRadius: "2rem", backgroundColor: layer.color || "#FFFFFF", border: "1rem solid rgba(255,255,255,0.6)" } })),
+      h(ToolButton, { key: "outline", tip: "Outline", selected: pop === "outline" || !!o.enabled, onClick: () => toggle("outline") }, h(OutlineIcon, { colour: o.color, on: !!o.enabled })),
+      h(ToolButton, { key: "shadow", tip: "Shadow", selected: pop === "shadow" || !!sh.enabled, onClick: () => toggle("shadow") }, h(ShadowIcon, null)),
+      h(Sep, { key: "s1" }),
+      ...["left", "center", "right"].map((a) => h(ToolButton, {
+        key: a,
+        tip: (a === "center" ? "Centre" : a === "left" ? "Align left" : "Align right")
+          + ": lines line up this way, and the yellow dot moves to this edge. In ModShot, a wider or narrower real font grows from the dot.",
+        selected: (layer.align || "center") === a, onClick: () => setAlign(layer, a, cw, ch),
+      }, h(AlignIcon, { align: a }))),
+      h(SmallButton, {
+        key: "name", tip: "Show the Name field instead of this text", selected: !!layer.follow_name,
+        onClick: () => { if (store.s.editingId === layer.id) finishEdit(); set((l) => { l.follow_name = !l.follow_name; if (!l.follow_name && !(l.text || "").trim()) l.text = NEW_TEXT; }); },
+      }, "Use name"));
+  } else {
+    const o = { ...DEFAULT_OUTLINE_IMAGE, ...(layer.outline || {}) };
+    items.push(
+      h(SmallButton, { key: "image", tip: "Change image", selected: pop === "image", onClick: () => toggle("image"), style: { margin: 0 } }, "Change image"),
+      h(ToolButton, { key: "outline", tip: "Outline", selected: pop === "outline" || !!o.enabled, onClick: () => toggle("outline") }, h(OutlineIcon, { colour: o.color, on: !!o.enabled })));
+  }
+  items.push(
+    h(Sep, { key: "s2" }),
+    h(ToolButton, { key: "up", tip: "Bring forward", onClick: () => moveLayer(layer.id, 1) }, h(MaskIcon, { src: "Media/Glyphs/ThickStrokeArrowUp.svg", size: "14rem" })),
+    h(ToolButton, { key: "down", tip: "Send back", onClick: () => moveLayer(layer.id, -1) }, h(MaskIcon, { src: "Media/Glyphs/ThickStrokeArrowDown.svg", size: "14rem" })),
+    h(ToolButton, { key: "dup", tip: "Duplicate", onClick: () => duplicateLayer(layer.id) }, h(DuplicateIcon, null)),
+    h(ToolButton, { key: "del", tip: "Delete", onClick: () => deleteLayer(layer.id), style: { fontSize: "20rem", fontWeight: "normal" } }, "×"));
+
+  let popover = null;
+  if (pop === "font") popover = h(FontList, { fonts: server.fonts, onPick: (face) => { const f = splitFace(face); set((l) => { l.font_family = f.family; l.font_style = f.style; }); setPop(null); } });
+  else if (pop === "colour") popover = h(ColourPicker, { value: layer.color || "#FFFFFF", onChange: (c) => set((l) => { l.color = c; }) });
+  else if (pop === "outline") {
+    const base = isText ? { ...DEFAULT_OUTLINE_TEXT, enabled: false } : DEFAULT_OUTLINE_IMAGE;
+    popover = h(OutlineSettings, { value: { ...base, ...(layer.outline || {}) }, onChange: (v) => set((l) => { l.outline = { ...(l.outline || {}), ...v }; }) });
+  }
+  else if (pop === "shadow") popover = h(ShadowSettings, { value: { ...DEFAULT_SHADOW, ...(layer.shadow || {}) }, onChange: (v) => set((l) => { l.shadow = { ...(l.shadow || {}), ...v }; }) });
+  else if (pop === "image") popover = h("div", { style: { width: "280rem" } }, h(ImageList, { server, current: layer.file, onPick: (f) => { set((l) => { l.file = f; }); setPop(null); } }));
+
+  const PANEL_BG = { backgroundColor: "rgba(30,39,52,0.96)", border: "1rem solid #4c5766", borderRadius: "4rem" };
+  // Toolbar: above the layer (clear of the rotate handle), else below it, else (a layer as big as the
+  // screen) over the layer's top edge. Always fully on screen.
+  const M = 8, GAP = 6;
+  const barW = dims.bw || 560, barH = dims.bh || 44;
+  let top;
+  if (box.top - 56 - barH >= M) top = box.top - 56 - barH;
+  else if (box.bottom + 24 + barH <= win.h - M) top = box.bottom + 24;
+  else top = clamp(box.top + M, M, win.h - barH - M);
+  const left = clamp(box.left, M, Math.max(M, win.w - barW - M));
+  const bar = h("div", {
+    key: "bar", ref: barRef,
+    style: { ...PANEL_BG, position: "absolute", left: left + "px", top: top + "px", display: "flex", flexDirection: "row", alignItems: "center", padding: "5rem", pointerEvents: "auto" },
+  }, items);
+
+  // Settings: on the side of the toolbar away from the layer if they fit, else where there's more room;
+  // scrolls if even that isn't enough.
+  let pane = null;
+  if (popover) {
+    const roomAbove = top - GAP - M, roomBelow = win.h - (top + barH + GAP) - M;
+    const popH = dims.ph || 320;
+    const awayIsAbove = top < box.top;
+    const upward = awayIsAbove ? popH <= roomAbove || roomAbove >= roomBelow : !(popH <= roomBelow) && roomAbove > roomBelow;
+    const pl = clamp(left, M, Math.max(M, win.w - (dims.pw || 300) - M));
+    pane = h("div", {
+      key: "pop", ref: paneRef,
+      style: {
+        ...PANEL_BG, position: "absolute", left: pl + "px", padding: "8rem", pointerEvents: "auto", overflowY: "auto",
+        maxHeight: Math.max(120, upward ? roomAbove : roomBelow) + "px",
+        ...(upward ? { bottom: win.h - top + GAP + "px" } : { top: top + barH + GAP + "px" }),
+      },
+    }, popover);
+  }
+  return h("div", {
+    "data-pmo-keep": "1",
+    onMouseDown: (e) => e.stopPropagation(),
+    style: { position: "absolute", left: 0, top: 0, width: win.w + "px", height: win.h + "px", pointerEvents: "none" },
+  }, bar, pane);
+}
+
+/** "Text removed · Undo", for about 5 seconds after an emptied text layer is removed. */
+function UndoMessage() {
+  const s = useStore();
+  const r = s.removed;
+  React.useEffect(() => {
+    if (!r) return undefined;
+    const t = setTimeout(() => { if (store.s.removed === r) store.set({ removed: null }); }, 5000);
+    return () => clearTimeout(t);
+  }, [r && r.n]);
+  if (!r) return null;
+  return h("div", {
+    "data-pmo-keep": "1",
+    style: {
+      position: "absolute", left: "50%", bottom: "14%", transform: "translateX(-50%)", pointerEvents: "auto",
+      display: "flex", alignItems: "center", padding: "6rem 6rem 6rem 14rem", borderRadius: "4rem",
+      backgroundColor: "rgba(20,28,38,0.92)", color: "#FFFFFF", fontSize: "14rem",
+    },
+  },
+  h("div", null, "Text removed"),
+  h("div", { style: { opacity: 0.5, margin: "0 8rem" } }, "·"),
+  h(SmallButton, { onClick: undoRemove, style: { margin: 0 } }, "Undo"));
+}
+
+function Overlays({ server }) {
   const s = useStore();
   const size = useWindowSize();
+  const cropRef = React.useRef(null);
   const o = s.overlays;
   const frame = frameRect(size.w, size.h); // the 16:9 picture the clean shot keeps
   const c = cropFor(s.format, s.thumbCropX);
   // The crop in px, relative to the frame.
   const crop = { x: frame.w * c.x, y: frame.h * c.y, w: frame.w * c.w, h: frame.h * c.h };
   const out = [];
+
+  // Text and images: under the tint, zones and guides (which let clicks through), so they can still be
+  // picked and the tint shows what falls outside the crop. Only editable while the pill or panel shows.
+  const layersOn = s.overlaysOn && !!o.logo_text;
+  const interactive = layersOn && !s.panelHidden && !s.hideAll;
+  React.useEffect(() => { if (!interactive && store.s.selectedId) deselect(); }, [interactive]);
+  const list = s.layers[s.format] || [];
+  const selected = interactive ? list.find((l) => l.id === s.selectedId) : null;
+  if (layersOn) {
+    out.push(h("div", {
+      key: "layers", ref: cropRef,
+      style: { position: "absolute", left: Math.round(crop.x) + "px", top: Math.round(crop.y) + "px", width: Math.round(crop.w) + "px", height: Math.round(crop.h) + "px" },
+    }, list.map((layer) => h(LayerView, {
+      key: layer.id, layer, cw: crop.w, ch: crop.h, cropRef,
+      selected: !!selected && selected.id === layer.id, editing: s.editingId === layer.id, interactive,
+      imageHost: server.imageHost || "", revision: server.revision || 0, mapName: s.mapName.trim(),
+    })),
+    s.snapLines ? s.snapLines.x.map((x, i) => box("sx" + i, x - 1, 0, 2, crop.h, { backgroundColor: ACCENT })) : null,
+    s.snapLines ? s.snapLines.y.map((y, i) => box("sy" + i, 0, y - 1, crop.w, 2, { backgroundColor: ACCENT })) : null));
+  }
 
   if (s.overlaysOn) {
     // Crop tint: grey outside the 1:1 crop (only when the crop differs from the frame's shape).
@@ -919,7 +1868,9 @@ function Overlays() {
     frame.x > 0 ? h("div", { style: { ...shade, right: 0, top: 0, bottom: 0, width: frame.x + "px" } }) : null,
     frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, top: 0, height: frame.y + "px" } }) : null,
     frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, bottom: 0, height: frame.y + "px" } }) : null,
-    h("div", { style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px" } }, out));
+    h("div", { style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px" } }, out),
+    selected ? h(LayerToolbar, { server, layer: selected, win: size, cw: crop.w, ch: crop.h }) : null,
+    h(UndoMessage, null));
 }
 
 // ---------------------------------------------------------------- hotkeys
@@ -938,13 +1889,52 @@ function toggleOverlays() {
 
 function onKeyDown(e) {
   const s = store.s;
-  if (!s.photoActive || !s.open || s.hotkeysInGame) return;
-  // Fallback when the Options hotkeys couldn't be registered.
+  if (!s.photoActive || !s.open) return;
   const key = (e.key || "").toLowerCase();
-  if (!(e.ctrlKey && e.shiftKey)) return;
-  if (key === "s") { e.preventDefault(); capture(); }
-  else if (key === "h") { e.preventDefault(); togglePanelHidden(); }
-  else if (key === "g") { e.preventDefault(); toggleOverlays(); }
+
+  // Esc while typing into a text layer ends typing (and keeps photo mode open).
+  if (s.editingId && key === "escape") { e.preventDefault(); e.stopPropagation(); finishEdit(); return; }
+
+  if (!s.hotkeysInGame && e.ctrlKey && e.shiftKey) {
+    // Fallback when the Options hotkeys couldn't be registered.
+    if (key === "s") { e.preventDefault(); capture(); return; }
+    if (key === "h") { e.preventDefault(); togglePanelHidden(); return; }
+    if (key === "g") { e.preventDefault(); toggleOverlays(); return; }
+  }
+
+  // The selected layer: arrow keys nudge it (Shift = 10 ×), Delete removes it. No undo hotkey, on purpose.
+  if (!s.selectedId || isTyping() || e.ctrlKey || e.altKey) return;
+  // The game's browser may name keys the old way ("Left", "Del") or only give key codes.
+  const code = e.keyCode || e.which || 0;
+  const dirs = {
+    arrowleft: [-1, 0], left: [-1, 0], arrowright: [1, 0], right: [1, 0],
+    arrowup: [0, -1], up: [0, -1], arrowdown: [0, 1], down: [0, 1],
+  };
+  const dir = dirs[key] || { 37: [-1, 0], 38: [0, -1], 39: [1, 0], 40: [0, 1] }[code];
+  if (dir) {
+    e.preventDefault();
+    e.stopPropagation();
+    const f = frameRect(window.innerWidth, window.innerHeight);
+    const c = cropFor(s.format, s.thumbCropX);
+    const step = e.shiftKey ? 10 : 1; // screen pixels
+    updateLayer(s.selectedId, (l) => {
+      l.x = round(clamp(num(l.x, 0.5) + (dir[0] * step) / (f.w * c.w), -0.5, 1.5));
+      l.y = round(clamp(num(l.y, 0.5) + (dir[1] * step) / (f.h * c.h), -0.5, 1.5));
+    });
+  } else if (key === "delete" || key === "del" || code === 46) {
+    e.preventDefault();
+    e.stopPropagation();
+    deleteLayer(s.selectedId);
+  }
+}
+
+/** Clicking anywhere that isn't a layer, its toolbar or our panel deselects the layer. */
+function onMouseDownAnywhere(e) {
+  if (!store.s.selectedId) return;
+  for (let el = e.target; el && el !== document; el = el.parentElement) {
+    if (el.getAttribute && el.getAttribute("data-pmo-keep")) return;
+  }
+  deselect();
 }
 
 // ---------------------------------------------------------------- root + photo mode button
@@ -979,13 +1969,28 @@ function Root() {
     api.trigger(G, "cursor", cursorMode);
   }, [cursorMode]);
 
-  // Restore the Name (and keep the rest of the working layout for Phase 2) once.
+  // Restore the Name and each format's layers once.
   React.useEffect(() => {
     if (s.restored || server.version === undefined) return;
     shownMessageId = server.messageId;
     let working = {};
     try { working = server.working ? JSON.parse(server.working) || {} : {}; } catch (e) { /* start fresh */ }
-    store.set({ working, mapName: typeof working.map_name === "string" ? working.map_name : "", restored: true });
+    const { format_version, map_name, formats, layers, preset, guides, image, created_by, ...extra } = working;
+    const patch = { workingExtra: extra, mapName: typeof map_name === "string" ? map_name : "", restored: true };
+    const lists = { thumb: [], preview: [], youtube: [] }, names = { thumb: "", preview: "", youtube: "" };
+    if (formats && typeof formats === "object") {
+      for (const f of FORMATS) {
+        const w = formats[f.key];
+        if (w && typeof w === "object") { lists[f.key] = readLayers(w.layers); names[f.key] = typeof w.preset === "string" ? w.preset : ""; }
+      }
+    } else if (Array.isArray(layers)) {
+      // 0.3.0's working layout: one set of layers on the full 16:9 frame, made for YouTube thumbnails.
+      lists.youtube = readLayers(layers);
+      names.youtube = typeof preset === "string" ? preset : "";
+    }
+    patch.layers = lists;
+    patch.presets = names;
+    store.set(patch);
   }, [server.version]);
   React.useEffect(scheduleWorkingSave, [s.mapName]);
 
@@ -995,8 +2000,10 @@ function Root() {
     const patch = { uiRestored: true };
     try {
       const u = server.ui ? JSON.parse(server.ui) || {} : {};
-      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, ...extra } = u;
-      patch.uiExtra = extra; // e.g. 0.x's maxDetail and recentColours, kept for later phases
+      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, recentColours, snap, ...extra } = u;
+      patch.uiExtra = extra; // e.g. 0.x's maxDetail, kept for later phases
+      if (typeof snap === "boolean") patch.snap = snap;
+      if (Array.isArray(recentColours)) patch.recentColours = recentColours.filter((c) => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)).slice(0, 8);
       if (typeof open === "boolean") patch.open = open;
       if (typeof collapsed === "boolean") patch.collapsed = collapsed;
       if (dock && typeof dock === "object") {
@@ -1065,7 +2072,7 @@ function Root() {
   // game's UI container (which the game makes invisible), so the overlays and the pill stay on screen.
   const full = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" };
   const content = [
-    h(Overlays, { key: "overlays" }),
+    h(Overlays, { key: "overlays", server }),
     s.panelHidden || s.hideAll ? null : h("div", { key: "panel", style: { ...full, zIndex: 100 } }, h(Panel, { server })),
   ];
   const outside = uiHidden && ReactDOM && typeof ReactDOM.createPortal === "function";
@@ -1108,6 +2115,7 @@ function srcOf(node, depth = 0) {
 
 const register = (moduleRegistry) => {
   document.addEventListener("keydown", onKeyDown, true); // capture phase (Gameface lesson from 0.x)
+  document.addEventListener("mousedown", onMouseDownAnywhere, true); // click elsewhere to deselect
 
   // Add our button next to the photo mode "take picture" button.
   moduleRegistry.extend("game-ui/game/components/tutorials/tutorial-target/tutorial-target.tsx", "TutorialTarget", (Original) =>
