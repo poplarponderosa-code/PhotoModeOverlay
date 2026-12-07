@@ -35,6 +35,9 @@ namespace PhotoModeOverlay
         private int m_HotkeyCount;
         private ValueBinding<string> m_Shutter; // changes when the panel should press the game's "take picture"
         private int m_ShutterCount;
+        private int m_LoadId; // bumps after a restore, so the panel reloads its settings and layers
+        private string m_KeysText = ""; // the hotkeys as last published
+        private float m_NextKeysCheck;
 
         private static void Log(string trigger, string detail = null) =>
             Mod.log.Info("UI → " + trigger + (string.IsNullOrEmpty(detail) ? "" : ": " + (detail.Length > 300 ? detail.Substring(0, 300) + "…" : detail)));
@@ -127,6 +130,23 @@ namespace PhotoModeOverlay
             Publish();
         }
 
+        /// <summary>A message in the panel (also used by Back up / Restore on the Options page).</summary>
+        public void ShowMessage(string text, string kind) => SetMessage(text, kind);
+
+        /// <summary>After a restore: re-read the folders, and have the panel reload its settings and layers.</summary>
+        public void ReloadAfterRestore()
+        {
+            m_LoadId++;
+            Refresh();
+        }
+
+        private string KeysText()
+        {
+            var st = Mod.Settings;
+            if (st == null || !st.AreKeysRegistered()) return "";
+            return st.KeyText(OverlaySettings.kCapture) + "|" + st.KeyText(OverlaySettings.kHidePanel) + "|" + st.KeyText(OverlaySettings.kGuides);
+        }
+
         private void SetMessage(string text, string kind, bool publish = true)
         {
             m_Message = text;
@@ -153,6 +173,15 @@ namespace PhotoModeOverlay
             s["messageId"] = (double)m_MessageId;
             s["version"] = Storage.AppVersion;
             s["hotkeysInGame"] = Mod.Settings != null && Mod.Settings.AreKeysRegistered();
+            // The hotkeys as bound in Options, for the pill's tooltips ("" = not bound).
+            m_KeysText = KeysText();
+            var keys = new JsonObject();
+            var parts = m_KeysText.Split('|');
+            keys["capture"] = parts.Length == 3 ? parts[0] : "";
+            keys["hidePanel"] = parts.Length == 3 ? parts[1] : "";
+            keys["guides"] = parts.Length == 3 ? parts[2] : "";
+            s["keys"] = keys;
+            s["loadId"] = (double)m_LoadId;
             m_State.Update(MiniJson.Serialize(s, false));
         }
 
@@ -201,15 +230,15 @@ namespace PhotoModeOverlay
             string clean = Storage.CleanName(displayName);
             string format = Storage.FormatKey(layout.GetString("format"));
 
-            bool maxDetail = false;
-            float wait = 3f;
-            try
-            {
-                var options = payload.GetObject("options") ?? new JsonObject();
-                maxDetail = options.GetBool("maxDetail");
-                wait = (float)Math.Max(0, Math.Min(30, options.GetNumber("waitSeconds", 3)));
-            }
+            // Max detail and the cropped copy are on the Options page; the rough preview is the panel's switch.
+            bool maxDetail = Mod.Settings?.MaxDetail ?? false;
+            float wait = Math.Max(0, Math.Min(30, Mod.Settings?.MaxDetailWait ?? 3));
+            bool cropCopy = Mod.Settings?.AlsoSaveCroppedCopy ?? false;
+            bool roughPreview = true;
+            try { roughPreview = (payload.GetObject("options") ?? new JsonObject()).GetBool("roughPreview", true); }
             catch (Exception e) { Mod.log.Warn("Capture options unreadable: " + e.Message); }
+            var cropObj = CleanCrop(layout.GetObject("crop"), format);
+            var crop = new Rect((float)cropObj.GetNumber("x"), (float)cropObj.GetNumber("y"), (float)cropObj.GetNumber("w", 1), (float)cropObj.GetNumber("h", 1));
 
             string detailInfo = "";
             Func<Action> prepare = null;
@@ -231,9 +260,13 @@ namespace PhotoModeOverlay
                 wait,
                 // The panel hides everything of ours, then presses the game's "take picture" button.
                 pressShutter: () => SendShutter("shot"),
+                // Rough preview: the panel shows only the overlays (the game's UI hidden), then the screen is rendered.
+                previewPose: roughPreview ? () => SendShutter("preview") : (Action)null,
+                previewCrop: crop,
                 endPose: () => SendShutter("done"),
-                onFile: gamePath =>
+                onFile: (gamePath, previewTex) =>
                 {
+                    var saved = new List<string>();
                     try
                     {
                         // The clean shot is always the full 16:9 frame, even for Thumb: the crop lives in the layout.
@@ -243,7 +276,22 @@ namespace PhotoModeOverlay
                         // 1. Clean shot, written as .png.tmp then renamed: any Shot_*.png is always complete.
                         Storage.WriteBytesSafely(Path.Combine(dir, baseName + ".png"), png);
 
-                        // 2. Layout file (format_version 2), always saved, always last.
+                        // 2. Rough preview (panel switch, on by default): cropped to the format, overlays drawn.
+                        if (previewTex != null)
+                        {
+                            Storage.WriteBytesSafely(Path.Combine(dir, baseName + "_preview.jpg"), previewTex.EncodeToJPG(90));
+                            saved.Add("rough preview");
+                        }
+                        else if (roughPreview) Mod.log.Warn("Rough preview was on but nothing was rendered.");
+
+                        // 3. Cropped copy (Options, off by default): only Thumb differs from the clean shot.
+                        if (cropCopy && format == "thumb")
+                        {
+                            Storage.WriteBytesSafely(Path.Combine(dir, baseName + "_crop.png"), CaptureRunner.CropPng(png, crop));
+                            saved.Add("cropped copy");
+                        }
+
+                        // 4. Layout file (format_version 2), always saved, always last.
                         //    Starts from what the panel sent, so fields we don't know are kept.
                         Storage.WriteTextSafely(Path.Combine(dir, baseName + ".json"),
                             MiniJson.Serialize(BuildLayoutFile(layout, format, displayName, baseName + ".png", width, height)));
@@ -259,7 +307,8 @@ namespace PhotoModeOverlay
                         }
 
                         Mod.log.Info($"Captured {baseName} ({width}x{height}) from {Path.GetFileName(gamePath)}");
-                        SetMessage($"Saved {baseName} ({width} × {height})" + (maxDetail ? " · " + detailInfo : ""), "ok", false);
+                        Mod.log.Info("Also saved: " + (saved.Count > 0 ? string.Join(", ", saved) : "nothing else"));
+                        SetMessage($"Saved {baseName} ({width} × {height})" + (saved.Count > 0 ? " + " + string.Join(" + ", saved) : "") + (maxDetail ? " · " + detailInfo : ""), "ok", false);
                     }
                     catch (Exception e)
                     {
@@ -268,6 +317,7 @@ namespace PhotoModeOverlay
                     }
                     finally
                     {
+                        if (previewTex != null) UnityEngine.Object.Destroy(previewTex);
                         Publish();
                     }
                 },
@@ -441,6 +491,12 @@ namespace PhotoModeOverlay
             base.OnUpdate();
             ApplyCursor(); // every frame, in case the game hides it again
             if (Storage.ConsumeLocationsChanged()) Refresh(); // folders changed in Options
+            if (UnityEngine.Time.realtimeSinceStartup >= m_NextKeysCheck)
+            {
+                // A hotkey rebound in Options: update the pill's tooltips.
+                m_NextKeysCheck = UnityEngine.Time.realtimeSinceStartup + 1f;
+                if (KeysText() != m_KeysText) Publish();
+            }
             if (!m_HotkeysActive || Mod.Settings == null) return;
             string fired = Mod.Settings.PollPressed();
             if (fired != null)

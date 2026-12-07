@@ -260,6 +260,9 @@ const store = {
     rootMounted: false,
     hotkeysInGame: false,
     capturing: false,        // true while the game takes its picture: everything of ours gets out of the way
+    previewPose: false,      // true while the rough preview is rendered: only the overlays show
+    roughPreview: true,      // panel switch: also save a rough preview (cropped to the format, overlays drawn)
+    onboarded: false,        // the first-run pointer has been dismissed
   },
   listeners: new Set(),
   set(patch) {
@@ -300,6 +303,7 @@ function scheduleUiSave() {
       open: s.open, collapsed: s.collapsed, format: s.format, thumbCropX: s.thumbCropX,
       dock: { docked: s.docked, x: s.undockedPos.x, y: s.undockedPos.y },
       overlays: s.overlays, overlaysOn: s.overlaysOn, recentColours: s.recentColours, snap: s.snap,
+      roughPreview: s.roughPreview, onboarded: s.onboarded,
     }));
   }, 400);
 }
@@ -478,11 +482,31 @@ function togglePanelHidden() {
   else store.set({ panelHidden: true });
 }
 
+// Which load of current_layout.json / ui_settings.json the panel has applied (server.loadId bumps after a restore).
+let loadedWorking = -1, loadedUi = -1;
+
+// The rough preview is a render of the screen, which includes the game's UI. For that one frame, hide the
+// game's UI the way its own Hide UI does (the "hide-ui" class on <body>, which fades the game's UI container
+// out) without changing the game's state, and draw only the overlays outside that container.
+let previewAddedHideUi = false;
+
+function startPreviewPose() {
+  previewAddedHideUi = !document.body.classList.contains("hide-ui");
+  if (previewAddedHideUi) document.body.classList.add("hide-ui");
+  store.set({ capturing: false, previewPose: true });
+}
+
+function endPreviewPose() {
+  if (previewAddedHideUi) document.body.classList.remove("hide-ui");
+  previewAddedHideUi = false;
+  if (store.s.previewPose) store.set({ previewPose: false });
+}
+
 function capture() {
   deselect(); // ends typing, so an emptied text layer isn't captured
   const s = store.s;
-  // Max detail moves to Options in Phase 3; until then captures never change the level of detail.
-  api.trigger(G, "capture", JSON.stringify({ name: s.mapName, layout: captureLayout(), options: { maxDetail: false } }));
+  // Max detail and the cropped copy are set in Options; the rough preview is the panel's switch.
+  api.trigger(G, "capture", JSON.stringify({ name: s.mapName, layout: captureLayout(), options: { roughPreview: s.roughPreview } }));
 }
 
 // ---------------------------------------------------------------- the game's photo mode panel
@@ -973,6 +997,15 @@ function OverlayRows({ server }) {
     }));
 }
 
+/** Capture: what is saved with each shot besides the clean shot and its layout file. */
+function CaptureRows() {
+  const s = useStore();
+  return h(React.Fragment, null,
+    h(Row, { label: "Capture", group: true }),
+    h(Tip, { tip: "Also save …_preview.jpg: cropped to the format, with the overlays drawn in. The clean shot never has them." },
+      h("div", null, h(Row, { label: "Save rough preview", checked: s.roughPreview, onToggle: () => { store.set({ roughPreview: !s.roughPreview }); scheduleUiSave(); } }))));
+}
+
 /** Preset: pick one for this format, + saves this format's layers as a preset, and the Images folder button. */
 function PresetRow({ server }) {
   const s = useStore();
@@ -1019,6 +1052,18 @@ function PresetRow({ server }) {
       h(SmallButton, { onClick: () => setNaming(false) }, "Cancel")) : null);
 }
 
+// The panel's own keys, used when the Options hotkeys couldn't be registered.
+const FALLBACK_KEYS = { capture: "Ctrl+Shift+S", hidePanel: "Ctrl+Shift+H", guides: "Ctrl+Shift+G" };
+
+/** The hotkey for an action as bound in Options ("" if it isn't bound). */
+function keyFor(server, name) {
+  if (!store.s.hotkeysInGame) return FALLBACK_KEYS[name];
+  const k = server.keys && server.keys[name];
+  return typeof k === "string" ? k : "";
+}
+
+const withKey = (tip, key) => (key ? `${tip} (${key})` : tip);
+
 /** The bottom row: identical in the open panel and on its own as the pill. */
 function BottomRow({ server, openDown, rowRef, onGripDown, onGripDoubleClick }) {
   const s = useStore();
@@ -1028,9 +1073,12 @@ function BottomRow({ server, openDown, rowRef, onGripDown, onGripDoubleClick }) 
   const pointsUp = s.collapsed ? !openDown : openDown;
   return h("div", { ref: rowRef, style: { display: "flex", flexDirection: "row", alignItems: "center", padding: "6rem 8rem" } },
     h(Grip, { onMouseDown: onGripDown, onDoubleClick: onGripDoubleClick }),
-    h(SquareButton, { tip: "Take picture" + (s.hotkeysInGame ? "" : " (Ctrl+Shift+S)"), disabled: busy, onClick: capture },
+    h(SquareButton, { tip: withKey("Take picture", keyFor(server, "capture")), disabled: busy, onClick: capture },
       h(MaskIcon, { src: "Media/PhotoMode/TakePicture.svg", size: "24rem" })),
-    h(SquareButton, { tip: "Hide all UI (the overlays stay)", style: { marginLeft: "6rem" }, onClick: hideAllUi },
+    h(SquareButton, {
+      tip: "Hide all UI (the overlays stay)" + (keyFor(server, "hidePanel") ? ". Hide / show panel: " + keyFor(server, "hidePanel") : ""),
+      style: { marginLeft: "6rem" }, onClick: hideAllUi,
+    },
       h(MaskIcon, { src: "Media/PhotoMode/HideUIOn.svg", size: "24rem" })),
     h(Tip, { tip: "Format: click to change" },
       h("button", {
@@ -1043,7 +1091,7 @@ function BottomRow({ server, openDown, rowRef, onGripDown, onGripDoubleClick }) 
         },
       }, h("div", null, busy ? "Capturing…" : fmt.label), h(MaskIcon, { src: "Media/Glyphs/ArrowCircular.svg", size: "16rem", opacity: 0.8 }))),
     h(SquareButton, {
-      tip: s.overlaysOn ? "Overlays on: click to hide them" : "Overlays off: click to show them",
+      tip: withKey(s.overlaysOn ? "Overlays on: click to hide them" : "Overlays off: click to show them", keyFor(server, "guides")),
       selected: s.overlaysOn,
       style: { marginLeft: "6rem" },
       onClick: () => { store.set({ overlaysOn: !s.overlaysOn }); scheduleUiSave(); },
@@ -1170,7 +1218,8 @@ function Panel({ server }) {
     h(FormatTabs, null),
     h(NameRow, null),
     h(OverlayRows, { server }),
-    h(PresetRow, { server }));
+    h(PresetRow, { server }),
+    h(CaptureRows, null));
   const header = s.collapsed ? null : h(Header, { key: "header" });
   const content = (key, ...children) => h("div", { key, className: cls.panelTheme.content, style: { display: "flex", flexDirection: "column", minHeight: 0, flex: "0 1 auto" } }, children);
   const msg = message ? h("div", { key: "msg", style: openDown ? { marginTop: "6rem" } : null }, h(Toast, message)) : null;
@@ -1193,8 +1242,36 @@ function Panel({ server }) {
     },
   }) : null;
 
+  // First run: one pointer at the collapse button. Shown until Got it.
+  const pointer = s.onboarded || drag ? null : h("div", {
+    style: {
+      position: "absolute", right: Math.max(0, win.w - (pill.left + width)) + "px", width: "250rem", pointerEvents: "auto",
+      ...(openDown ? { top: pill.top + pillH + 10 + "px" } : { bottom: win.h - pill.top + 10 + "px" }),
+    },
+  },
+  h("div", {
+    style: {
+      position: "relative", padding: "10rem 12rem", borderRadius: "4rem", backgroundColor: "#FFF3C4", color: "#1B1B1B",
+      fontSize: "14rem", lineHeight: "19rem",
+    },
+  },
+  "This is your overlay panel. Shrink it to a pill here.",
+  h("div", { style: { display: "flex", justifyContent: "flex-end", marginTop: "8rem" } },
+    h("button", {
+      onClick: () => { store.set({ onboarded: true }); scheduleUiSave(); },
+      style: { padding: "4rem 12rem", borderRadius: "3rem", backgroundColor: "#1E8BE0", color: "#FFFFFF", fontWeight: "bold", fontSize: "13rem", border: "none" },
+    }, "Got it")),
+  // The point, at the collapse button (the last one in the row).
+  h("div", {
+    style: {
+      position: "absolute", right: "18rem", width: "14rem", height: "14rem", backgroundColor: "#FFF3C4", transform: "rotate(45deg)",
+      ...(openDown ? { top: "-7rem" } : { bottom: "-7rem" }),
+    },
+  })));
+
   return h(React.Fragment, null,
     dockSpot,
+    pointer,
     h("div", {
       className: cx(cls.panel.panel),
       "data-pmo-keep": "1", // clicks in the panel keep the selected layer selected
@@ -1814,7 +1891,8 @@ function UndoMessage() {
   h(SmallButton, { onClick: undoRemove, style: { margin: 0 } }, "Undo"));
 }
 
-function Overlays({ server }) {
+/** preview: drawn for the rough preview, so nothing to click or edit (no handles, toolbar or messages). */
+function Overlays({ server, preview }) {
   const s = useStore();
   const size = useWindowSize();
   const cropRef = React.useRef(null);
@@ -1828,7 +1906,7 @@ function Overlays({ server }) {
   // Text and images: under the tint, zones and guides (which let clicks through), so they can still be
   // picked and the tint shows what falls outside the crop. Only editable while the pill or panel shows.
   const layersOn = s.overlaysOn && !!o.logo_text;
-  const interactive = layersOn && !s.panelHidden && !s.hideAll;
+  const interactive = layersOn && !s.panelHidden && !s.hideAll && !preview;
   React.useEffect(() => { if (!interactive && store.s.selectedId) deselect(); }, [interactive]);
   const list = s.layers[s.format] || [];
   const selected = interactive ? list.find((l) => l.id === s.selectedId) : null;
@@ -1841,8 +1919,8 @@ function Overlays({ server }) {
       selected: !!selected && selected.id === layer.id, editing: s.editingId === layer.id, interactive,
       imageHost: server.imageHost || "", revision: server.revision || 0, mapName: s.mapName.trim(),
     })),
-    s.snapLines ? s.snapLines.x.map((x, i) => box("sx" + i, x - 1, 0, 2, crop.h, { backgroundColor: ACCENT })) : null,
-    s.snapLines ? s.snapLines.y.map((y, i) => box("sy" + i, 0, y - 1, crop.w, 2, { backgroundColor: ACCENT })) : null));
+    s.snapLines && !preview ? s.snapLines.x.map((x, i) => box("sx" + i, x - 1, 0, 2, crop.h, { backgroundColor: ACCENT })) : null,
+    s.snapLines && !preview ? s.snapLines.y.map((y, i) => box("sy" + i, 0, y - 1, crop.w, 2, { backgroundColor: ACCENT })) : null));
   }
 
   if (s.overlaysOn) {
@@ -1857,8 +1935,8 @@ function Overlays({ server }) {
       style: { position: "absolute", left: Math.round(crop.x) + "px", top: Math.round(crop.y) + "px", width: Math.round(crop.w) + "px", height: Math.round(crop.h) + "px", overflow: "hidden" },
     },
     Zones({ format: s.format, o, cw: crop.w, ch: crop.h }),
-    GuideLines({ o, cw: crop.w, ch: crop.h })));
-    if (s.format === "thumb") out.push(h(CropHandle, { key: "handle", frame, crop }));
+    preview ? null : GuideLines({ o, cw: crop.w, ch: crop.h }))); // the rough preview leaves out guides and margins
+    if (s.format === "thumb" && !preview) out.push(h(CropHandle, { key: "handle", frame, crop }));
   }
 
   // Outside the 16:9 frame (screens that aren't 16:9): dimmed, since the clean shot leaves it out.
@@ -1870,7 +1948,7 @@ function Overlays({ server }) {
     frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, bottom: 0, height: frame.y + "px" } }) : null,
     h("div", { style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px" } }, out),
     selected ? h(LayerToolbar, { server, layer: selected, win: size, cw: crop.w, ch: crop.h }) : null,
-    h(UndoMessage, null));
+    preview ? null : h(UndoMessage, null));
 }
 
 // ---------------------------------------------------------------- hotkeys
@@ -1969,10 +2047,12 @@ function Root() {
     api.trigger(G, "cursor", cursorMode);
   }, [cursorMode]);
 
-  // Restore the Name and each format's layers once.
+  // Restore the Name and each format's layers once, and again after Restore in Options.
   React.useEffect(() => {
-    if (s.restored || server.version === undefined) return;
-    shownMessageId = server.messageId;
+    if (server.version === undefined || loadedWorking === (server.loadId || 0)) return;
+    if (loadedWorking < 0) shownMessageId = server.messageId; // first load: don't replay an old message
+    loadedWorking = server.loadId || 0;
+    deselect();
     let working = {};
     try { working = server.working ? JSON.parse(server.working) || {} : {}; } catch (e) { /* start fresh */ }
     const { format_version, map_name, formats, layers, preset, guides, image, created_by, ...extra } = working;
@@ -1991,17 +2071,20 @@ function Root() {
     patch.layers = lists;
     patch.presets = names;
     store.set(patch);
-  }, [server.version]);
+  }, [server.version, server.loadId]);
   React.useEffect(scheduleWorkingSave, [s.mapName]);
 
-  // Restore the panel state once.
+  // Restore the panel state once, and again after Restore in Options.
   React.useEffect(() => {
-    if (s.uiRestored || server.version === undefined) return;
+    if (server.version === undefined || loadedUi === (server.loadId || 0)) return;
+    loadedUi = server.loadId || 0;
     const patch = { uiRestored: true };
     try {
       const u = server.ui ? JSON.parse(server.ui) || {} : {};
-      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, recentColours, snap, ...extra } = u;
-      patch.uiExtra = extra; // e.g. 0.x's maxDetail, kept for later phases
+      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, recentColours, snap, roughPreview, onboarded, maxDetail, waitSeconds, ...extra } = u;
+      patch.uiExtra = extra; // fields this version doesn't use, kept on save (0.x's maxDetail moved to Options)
+      if (typeof roughPreview === "boolean") patch.roughPreview = roughPreview;
+      if (typeof onboarded === "boolean") patch.onboarded = onboarded;
       if (typeof snap === "boolean") patch.snap = snap;
       if (Array.isArray(recentColours)) patch.recentColours = recentColours.filter((c) => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)).slice(0, 8);
       if (typeof open === "boolean") patch.open = open;
@@ -2023,7 +2106,7 @@ function Root() {
       if (typeof overlaysOn === "boolean") patch.overlaysOn = overlaysOn;
     } catch (e) { /* defaults */ }
     store.set(patch);
-  }, [server.version]);
+  }, [server.version, server.loadId]);
 
   // Options-menu hotkeys: only active while PMO is on in photo mode.
   const active = photoActive && s.open;
@@ -2057,17 +2140,26 @@ function Root() {
           api.trigger(G, "shutterFailed", "Couldn't find the game's take-picture button.");
         }
       }, 150);
+    } else if (stage === "preview") {
+      startPreviewPose();
     } else if (stage === "done") {
+      endPreviewPose();
       store.set({ capturing: false });
     }
   }, [shutter]);
   React.useEffect(() => {
-    if (!server.busy && store.s.capturing) store.set({ capturing: false });
+    if (!server.busy && (store.s.capturing || store.s.previewPose)) { endPreviewPose(); store.set({ capturing: false }); }
   }, [server.busy]);
 
   // Overlays stay while the game's UI is hidden; only PMO's own switch or leaving photo mode removes them.
   // Our panel and pill hide with the game's UI.
   if (!photoActive || !s.open || s.capturing) return null;
+  if (s.previewPose) {
+    // Rough preview: only the overlays, drawn outside the game's (hidden) UI, nothing to click.
+    const only = h(Overlays, { key: "overlays", server, preview: true });
+    return h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" } },
+      ReactDOM && typeof ReactDOM.createPortal === "function" ? ReactDOM.createPortal(only, hiddenUiLayer()) : only);
+  }
   // Overlays below, our panel and pill above them. With the game's UI hidden, both are drawn outside the
   // game's UI container (which the game makes invisible), so the overlays and the pill stay on screen.
   const full = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" };

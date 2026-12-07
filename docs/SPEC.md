@@ -142,18 +142,19 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 
 - Saves to the screenshots folder in `locations.json` (by default the game's Screenshots folder).
 - **Always** saves the full clean 16:9 frame and a layout file of the same name (format, crop, overlay settings, layers, name).
-- **Rough preview** (optional, on by default): cropped to the format, overlays drawn in.
-- **Cropped copy** (Settings, off by default): a clean image cropped to the format, for people not using ModShot.
+- **Rough preview** (optional, on by default): cropped to the format, overlays drawn in (but not guides or margins).
+- **Cropped copy** (Settings, off by default): a clean image cropped to the format, for people not using ModShot. Only written for Thumb; Preview and YouTube clean shots are already the whole frame.
 - **Names:** `Shot_<Format>_<Name>_<YYYY-MM-DD>_<HHMMSS>`, e.g. `Shot_Thumb_Riverbend_2026-12-03_143205.png`; the name part is dropped when the Name field is blank.
 - The game's own copy of the picture (and its `.png.cid`) is removed after it's saved, unless "Keep the game's own copy" is on (as in 0.3.0).
-- Optional **max detail** (as in 0.3.0): raise level of detail, wait, capture, restore.
+- Optional **max detail** (as in 0.3.0): raise level of detail, wait, capture, restore. In Options, with the wait in seconds (1–10, default 3).
+- The rough preview is a render of the screen with the game's UI, the panel and the pill hidden for that moment, so only the overlays show; at most 1920 × 1080.
 
 ## Folders and settings
 
 - Folders follow `docs/SHARED-FORMATS.md`: `ModsData\Photo Mode Overlay\locations.json` and `Documents\Photo Mode Overlay\` (Presets, Images), with the one-time move from the old Video Thumbnail Overlay folders. A first-time user simply gets the new folders.
 - Folders are set on first run (defaults filled in) and can be changed in **Options → Photo Mode Overlay**, where paths are shown with `~` for the user folder.
 - Options also holds the hotkeys, "Keep the game's own copy", "Also save cropped copy" and max detail.
-- **Back up / Restore** packs Presets, Images and PMO's own settings into one file (see the shared formats doc).
+- **Back up / Restore** packs Presets, Images and PMO's own settings (`ui_settings.json`, `current_layout.json`; not `locations.json`, whose paths belong to one computer) into one file (see the shared formats doc), saved in the data folder and shown in File Explorer. Restore uses the newest `PMO_Backup_…` file in the data folder (there's no file picker in the game), replaces files with the same names and keeps the rest, then reloads the panel.
 
 ## Onboarding
 
@@ -173,7 +174,7 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 1. **Phase 1 — Frame and capture:** panel and pill in the game's style (format selector, Name, overlay checkboxes, collapse, docking, drag, re-dock, remembered state, hide), the three formats, Thumb crop with tint, Thirds guides, margins, video timestamp badge, PDX Mods badge zone, loading screen zones, capture through the game's picture, `Shot_` names, clean shot and layout file (`format_version` 2), new folders with the one-time move, Options page (folders, hotkeys, keep game copy).
 2. **Phase 2 — Text and images:** per-format layers, + Text / + Image, on-screen editing with the floating toolbar, colour picker, Use name, presets per format.
 3. **Phase 3 — Extra outputs and backup:** rough preview, cropped copy, max detail, Back up / Restore, onboarding pointer, hotkeys in the pill's tooltips (Capture, Hide/show panel, Overlays on/off; showing the current bindings from Options).
-4. **Phase 4 — Later:** more guide types, more hotkeys (show overlay, pill/panel, cycle format).
+4. **Phase 4 — Later:** leave the YouTube timestamp badge out of the rough preview (like guides and margins), more guide types, more hotkeys (show overlay, pill/panel, cycle format).
 
 Each phase ends with a build to try in the game before the next starts.
 

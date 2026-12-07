@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Colossal;
 using Colossal.IO.AssetDatabase;
 using Game.Input;
 using Game.Modding;
 using Game.Settings;
+using Game.UI;
 
 namespace PhotoModeOverlay
 {
@@ -14,8 +16,8 @@ namespace PhotoModeOverlay
     /// The hotkeys only work while the Photo Mode Overlay panel is open in photo mode.
     /// </summary>
     [FileLocation(nameof(PhotoModeOverlay))]
-    [SettingsUIGroupOrder(kFoldersGroup, kCaptureGroup, kKeysGroup)]
-    [SettingsUIShowGroupName(kFoldersGroup, kCaptureGroup, kKeysGroup)]
+    [SettingsUIGroupOrder(kFoldersGroup, kCaptureGroup, kBackupGroup, kKeysGroup)]
+    [SettingsUIShowGroupName(kFoldersGroup, kCaptureGroup, kBackupGroup, kKeysGroup)]
     [SettingsUIKeyboardAction(kCapture, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
     [SettingsUIKeyboardAction(kHidePanel, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
     [SettingsUIKeyboardAction(kGuides, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
@@ -24,6 +26,7 @@ namespace PhotoModeOverlay
         public const string kSection = "Main";
         public const string kFoldersGroup = "Folders";
         public const string kCaptureGroup = "Capture";
+        public const string kBackupGroup = "Backup";
         public const string kKeysGroup = "Hotkeys";
         public const string kUsage = "PhotoModeOverlay";
 
@@ -37,7 +40,9 @@ namespace PhotoModeOverlay
         private string m_TypedShots, m_TypedData;
         private readonly Dictionary<string, ProxyAction> m_Actions = new Dictionary<string, ProxyAction>();
 
-        public OverlaySettings(IMod mod) : base(mod) { }
+        // ModSetting doesn't call SetDefaults itself: without this, the defaults instance given to
+        // LoadSettings has 0 for every value, and unchanged settings load as 0.
+        public OverlaySettings(IMod mod) : base(mod) { SetDefaults(); }
 
         public bool AreKeysRegistered() => m_KeysRegistered;
 
@@ -94,6 +99,30 @@ namespace PhotoModeOverlay
         [SettingsUISection(kSection, kCaptureGroup)]
         public bool KeepGameCopy { get; set; }
 
+        [SettingsUISection(kSection, kCaptureGroup)]
+        public bool AlsoSaveCroppedCopy { get; set; }
+
+        [SettingsUISection(kSection, kCaptureGroup)]
+        public bool MaxDetail { get; set; }
+
+        [SettingsUISlider(min = 1, max = 10, step = 1, unit = Unit.kInteger)]
+        [SettingsUIHideByCondition(typeof(OverlaySettings), nameof(IsMaxDetailOff))]
+        [SettingsUISection(kSection, kCaptureGroup)]
+        public int MaxDetailWait { get; set; }
+
+        public bool IsMaxDetailOff() => !MaxDetail;
+
+        // ---------- Back up / Restore ----------
+
+        [SettingsUIButton]
+        [SettingsUISection(kSection, kBackupGroup)]
+        public bool BackUp { set => Backup.CreateFromOptions(); }
+
+        [SettingsUIButton]
+        [SettingsUIConfirmation]
+        [SettingsUISection(kSection, kBackupGroup)]
+        public bool Restore { set => Backup.RestoreFromOptions(); }
+
         // ---------- Hotkeys ----------
 
         [SettingsUIKeyboardBinding(BindingKeyboard.S, kCapture, ctrl: true, shift: true)]
@@ -122,6 +151,9 @@ namespace PhotoModeOverlay
         public override void SetDefaults()
         {
             KeepGameCopy = false;
+            AlsoSaveCroppedCopy = false;
+            MaxDetail = false;
+            MaxDetailWait = 3;
         }
 
         /// <summary>Call after the saved settings have loaded.</summary>
@@ -146,6 +178,42 @@ namespace PhotoModeOverlay
                 try { a.shouldBeEnabled = enabled; }
                 catch (Exception e) { Mod.log.Warn("Couldn't change hotkey state: " + e.Message); }
             }
+        }
+
+        /// <summary>The key currently bound to an action, e.g. "Ctrl+Shift+S" ("" if none or unknown).</summary>
+        public string KeyText(string action)
+        {
+            try
+            {
+                if (!m_Actions.TryGetValue(action, out var a)) return "";
+                foreach (var b in a.bindings)
+                    if (b.isKeyboard && !string.IsNullOrEmpty(b.path)) return Describe(b);
+            }
+            catch (Exception e) { Mod.log.Warn("Couldn't read a hotkey: " + e.Message); }
+            return "";
+        }
+
+        private static readonly string[] kModifierOrder = { "Ctrl", "Shift", "Alt" };
+
+        private static string Describe(ProxyBinding b)
+        {
+            var mods = (b.modifiers ?? new List<ProxyModifier>()).Select(m => KeyName(m.m_Path)).Where(n => n.Length > 0).Distinct()
+                .OrderBy(n => Array.IndexOf(kModifierOrder, n) < 0 ? 99 : Array.IndexOf(kModifierOrder, n)).ToList();
+            mods.Add(KeyName(b.path));
+            return string.Join("+", mods.Where(n => n.Length > 0));
+        }
+
+        /// <summary>"&lt;Keyboard&gt;/leftCtrl" → "Ctrl", "&lt;Keyboard&gt;/s" → "S", "&lt;Keyboard&gt;/f5" → "F5".</summary>
+        private static string KeyName(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "";
+            string n = path.Substring(path.LastIndexOf('/') + 1);
+            string lower = n.ToLowerInvariant();
+            if (lower.EndsWith("ctrl")) return "Ctrl";
+            if (lower.EndsWith("shift")) return "Shift";
+            if (lower.EndsWith("alt")) return "Alt";
+            if (n.Length == 0) return "";
+            return char.ToUpperInvariant(n[0]) + n.Substring(1);
         }
 
         /// <summary>Returns "capture", "hidePanel" or "guides" if that key was pressed this frame.</summary>
@@ -195,6 +263,20 @@ namespace PhotoModeOverlay
                 { s.GetOptionGroupLocaleID(OverlaySettings.kCaptureGroup), "Capture" },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.KeepGameCopy)), "Keep the game's own copy" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.KeepGameCopy)), "Captures use the game's photo mode picture. When this is off, the game's file (and its .cid file) is removed after it's been saved as Shot_…, so there's no duplicate." },
+
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.AlsoSaveCroppedCopy)), "Also save cropped copy" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.AlsoSaveCroppedCopy)), "For Thumb shots, also save the clean picture cropped to the square (…_crop.png), for use without ModShot. Preview and YouTube shots are already the whole frame." },
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.MaxDetail)), "Max detail" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.MaxDetail)), "Like \"Disable LOD models\" in developer mode, for the capture only: before each capture, raise the level of detail so distant buildings and trees use their full models instead of their LOD models, wait for them to load, then put it back afterwards." },
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.MaxDetailWait)), "Max detail wait (seconds)" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.MaxDetailWait)), "How long to wait after raising the detail, so the detailed models can load." },
+
+                { s.GetOptionGroupLocaleID(OverlaySettings.kBackupGroup), "Back up / Restore" },
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.BackUp)), "Back up" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.BackUp)), "Pack the Presets and Images folders and Photo Mode Overlay's own settings into PMO_Backup_<date>.zip in the data folder, then show it in File Explorer." },
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.Restore)), "Restore" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.Restore)), "Restore from the newest PMO_Backup_… file in the data folder (copy a backup there first). Presets and images with the same names are replaced; others are kept." },
+                { s.GetOptionWarningLocaleID(nameof(OverlaySettings.Restore)), "Restore from the newest backup in the data folder? Presets, images and panel settings with the same names are replaced." },
 
                 { s.GetOptionGroupLocaleID(OverlaySettings.kKeysGroup), "Hotkeys (work in photo mode while Photo Mode Overlay is on)" },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.CaptureBinding)), "Capture" },
