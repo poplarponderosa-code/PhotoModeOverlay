@@ -21,6 +21,8 @@ namespace PhotoModeOverlay
     [SettingsUIKeyboardAction(kCapture, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
     [SettingsUIKeyboardAction(kHidePanel, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
     [SettingsUIKeyboardAction(kGuides, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
+    [SettingsUIKeyboardAction(kCollapse, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
+    [SettingsUIKeyboardAction(kFormat, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
     public class OverlaySettings : ModSetting
     {
         public const string kSection = "Main";
@@ -33,6 +35,14 @@ namespace PhotoModeOverlay
         public const string kCapture = "PMO_Capture";
         public const string kHidePanel = "PMO_HidePanel";
         public const string kGuides = "PMO_Guides";
+        public const string kCollapse = "PMO_Collapse";
+        public const string kFormat = "PMO_Format";
+
+        /// <summary>Each action and the name the panel knows it by.</summary>
+        public static readonly (string action, string name)[] kHotkeys =
+        {
+            (kCapture, "capture"), (kHidePanel, "hidePanel"), (kGuides, "guides"), (kCollapse, "collapse"), (kFormat, "format"),
+        };
 
         // Plain fields (not properties) so they don't show up as options.
         private bool m_KeysRegistered;
@@ -137,6 +147,14 @@ namespace PhotoModeOverlay
         [SettingsUISection(kSection, kKeysGroup)]
         public ProxyBinding GuidesBinding { get; set; }
 
+        [SettingsUIKeyboardBinding(BindingKeyboard.P, kCollapse, ctrl: true, shift: true)]
+        [SettingsUISection(kSection, kKeysGroup)]
+        public ProxyBinding CollapseBinding { get; set; }
+
+        [SettingsUIKeyboardBinding(BindingKeyboard.F, kFormat, ctrl: true, shift: true)]
+        [SettingsUISection(kSection, kKeysGroup)]
+        public ProxyBinding FormatBinding { get; set; }
+
         [SettingsUIButton]
         [SettingsUISection(kSection, kKeysGroup)]
         public bool ResetBindings
@@ -159,10 +177,10 @@ namespace PhotoModeOverlay
         /// <summary>Call after the saved settings have loaded.</summary>
         public void MarkReady() => m_Ready = true;
 
-        /// <summary>Looks up the three actions once the bindings are registered.</summary>
+        /// <summary>Looks up the actions once the bindings are registered.</summary>
         public void InitActions()
         {
-            foreach (var name in new[] { kCapture, kHidePanel, kGuides })
+            foreach (var (name, _) in kHotkeys)
             {
                 var action = GetAction(name);
                 action.shouldBeEnabled = false;
@@ -216,14 +234,13 @@ namespace PhotoModeOverlay
             return char.ToUpperInvariant(n[0]) + n.Substring(1);
         }
 
-        /// <summary>Returns "capture", "hidePanel" or "guides" if that key was pressed this frame.</summary>
+        /// <summary>Returns the panel's name for the hotkey pressed this frame ("capture", "format", …), or null.</summary>
         public string PollPressed()
         {
             try
             {
-                if (m_Actions.TryGetValue(kCapture, out var c) && c.WasPerformedThisFrame()) return "capture";
-                if (m_Actions.TryGetValue(kHidePanel, out var p) && p.WasPerformedThisFrame()) return "hidePanel";
-                if (m_Actions.TryGetValue(kGuides, out var g) && g.WasPerformedThisFrame()) return "guides";
+                foreach (var (action, name) in kHotkeys)
+                    if (m_Actions.TryGetValue(action, out var a) && a.WasPerformedThisFrame()) return name;
             }
             catch (Exception e)
             {
@@ -285,12 +302,18 @@ namespace PhotoModeOverlay
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.HidePanelBinding)), "Hide the panel and pill to see the whole frame. The overlays stay." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.GuidesBinding)), "Overlays on / off" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.GuidesBinding)), "Show or hide all overlays at once (the pill's overlay button). Each overlay's own switch is kept." },
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.CollapseBinding)), "Open / shrink panel" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.CollapseBinding)), "Open the full panel, or shrink it to the pill (the pill's arrow button)." },
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.FormatBinding)), "Next format" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.FormatBinding)), "Switch to the next format: Thumb 1:1, Preview 16:9, YouTube 16:9 (the pill's format button)." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.ResetBindings)), "Reset hotkeys" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.ResetBindings)), "Put the hotkeys back to Ctrl+Shift+S, Ctrl+Shift+H and Ctrl+Shift+G." },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.ResetBindings)), "Put the hotkeys back to Ctrl+Shift+S, H, G, P and F." },
 
                 { s.GetBindingKeyLocaleID(OverlaySettings.kCapture), "Capture" },
                 { s.GetBindingKeyLocaleID(OverlaySettings.kHidePanel), "Hide / show panel" },
                 { s.GetBindingKeyLocaleID(OverlaySettings.kGuides), "Overlays on / off" },
+                { s.GetBindingKeyLocaleID(OverlaySettings.kCollapse), "Open / shrink panel" },
+                { s.GetBindingKeyLocaleID(OverlaySettings.kFormat), "Next format" },
                 { s.GetBindingMapLocaleID(), "Photo Mode Overlay" },
             };
         }

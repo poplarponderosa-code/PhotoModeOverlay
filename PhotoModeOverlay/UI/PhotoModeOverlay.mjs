@@ -1053,7 +1053,7 @@ function PresetRow({ server }) {
 }
 
 // The panel's own keys, used when the Options hotkeys couldn't be registered.
-const FALLBACK_KEYS = { capture: "Ctrl+Shift+S", hidePanel: "Ctrl+Shift+H", guides: "Ctrl+Shift+G" };
+const FALLBACK_KEYS = { capture: "Ctrl+Shift+S", hidePanel: "Ctrl+Shift+H", guides: "Ctrl+Shift+G", collapse: "Ctrl+Shift+P", format: "Ctrl+Shift+F" };
 
 /** The hotkey for an action as bound in Options ("" if it isn't bound). */
 function keyFor(server, name) {
@@ -1080,7 +1080,7 @@ function BottomRow({ server, openDown, rowRef, onGripDown, onGripDoubleClick }) 
       style: { marginLeft: "6rem" }, onClick: hideAllUi,
     },
       h(MaskIcon, { src: "Media/PhotoMode/HideUIOn.svg", size: "24rem" })),
-    h(Tip, { tip: "Format: click to change" },
+    h(Tip, { tip: withKey("Format: click to change", keyFor(server, "format")) },
       h("button", {
         className: cls.photo.tabButton,
         onClick: cycleFormat,
@@ -1097,9 +1097,9 @@ function BottomRow({ server, openDown, rowRef, onGripDown, onGripDoubleClick }) 
       onClick: () => { store.set({ overlaysOn: !s.overlaysOn }); scheduleUiSave(); },
     }, h(FrameIcon, { size: 22, opacity: s.overlaysOn ? 1 : 0.4 })),
     h(SquareButton, {
-      tip: s.collapsed ? "Open the panel" : "Shrink to the pill",
+      tip: withKey(s.collapsed ? "Open the panel" : "Shrink to the pill", keyFor(server, "collapse")),
       style: { marginLeft: "6rem" },
-      onClick: () => { store.set({ collapsed: !s.collapsed }); scheduleUiSave(); },
+      onClick: toggleCollapsed,
     }, h(MaskIcon, { src: pointsUp ? "Media/Glyphs/ThickStrokeArrowUp.svg" : "Media/Glyphs/ThickStrokeArrowDown.svg", size: "16rem" })));
 }
 
@@ -1330,9 +1330,9 @@ function GuideLines({ o, cw, ch }) {
 }
 
 /** The format's zones, inside the crop. */
-function Zones({ format, o, cw, ch }) {
+function Zones({ format, o, cw, ch, preview }) {
   const out = [];
-  if (format === "youtube" && o.timestamp_zone) {
+  if (format === "youtube" && o.timestamp_zone && !preview) { // the rough preview leaves it out
     const zw = cw * TIMESTAMP_ZONE.w, zh = ch * TIMESTAMP_ZONE.h;
     out.push(box("ts", cw - zw, ch - zh, zw, zh, {
       backgroundColor: TIMESTAMP_RED, borderRadius: zh * 0.22 + "px", color: "#FFFFFF", fontWeight: "bold",
@@ -1934,7 +1934,7 @@ function Overlays({ server, preview }) {
       key: "crop",
       style: { position: "absolute", left: Math.round(crop.x) + "px", top: Math.round(crop.y) + "px", width: Math.round(crop.w) + "px", height: Math.round(crop.h) + "px", overflow: "hidden" },
     },
-    Zones({ format: s.format, o, cw: crop.w, ch: crop.h }),
+    Zones({ format: s.format, o, cw: crop.w, ch: crop.h, preview }),
     preview ? null : GuideLines({ o, cw: crop.w, ch: crop.h }))); // the rough preview leaves out guides and margins
     if (s.format === "thumb" && !preview) out.push(h(CropHandle, { key: "handle", frame, crop }));
   }
@@ -1965,6 +1965,11 @@ function toggleOverlays() {
   scheduleUiSave();
 }
 
+function toggleCollapsed() {
+  store.set({ collapsed: !store.s.collapsed });
+  scheduleUiSave();
+}
+
 function onKeyDown(e) {
   const s = store.s;
   if (!s.photoActive || !s.open) return;
@@ -1978,6 +1983,8 @@ function onKeyDown(e) {
     if (key === "s") { e.preventDefault(); capture(); return; }
     if (key === "h") { e.preventDefault(); togglePanelHidden(); return; }
     if (key === "g") { e.preventDefault(); toggleOverlays(); return; }
+    if (key === "p") { e.preventDefault(); toggleCollapsed(); return; }
+    if (key === "f") { e.preventDefault(); if (!s.capturing && !s.previewPose) cycleFormat(); return; }
   }
 
   // The selected layer: arrow keys nudge it (Shift = 10 ×), Delete removes it. No undo hotkey, on purpose.
@@ -2125,6 +2132,8 @@ function Root() {
     else if (isTyping()) return; // typing in the Name box shouldn't toggle things
     else if (name === "hidePanel") togglePanelHidden();
     else if (name === "guides") toggleOverlays();
+    else if (name === "collapse") toggleCollapsed();
+    else if (name === "format" && !server.busy) cycleFormat(); // not mid-capture: the crop is in use
   }, [hotkey]);
 
   // The mod asks us to press the game's "take picture": hide everything of ours first, then press it.

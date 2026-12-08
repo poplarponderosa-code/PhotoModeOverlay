@@ -144,7 +144,7 @@ namespace PhotoModeOverlay
         {
             var st = Mod.Settings;
             if (st == null || !st.AreKeysRegistered()) return "";
-            return st.KeyText(OverlaySettings.kCapture) + "|" + st.KeyText(OverlaySettings.kHidePanel) + "|" + st.KeyText(OverlaySettings.kGuides);
+            return string.Join("|", OverlaySettings.kHotkeys.Select(k => st.KeyText(k.action)));
         }
 
         private void SetMessage(string text, string kind, bool publish = true)
@@ -177,9 +177,9 @@ namespace PhotoModeOverlay
             m_KeysText = KeysText();
             var keys = new JsonObject();
             var parts = m_KeysText.Split('|');
-            keys["capture"] = parts.Length == 3 ? parts[0] : "";
-            keys["hidePanel"] = parts.Length == 3 ? parts[1] : "";
-            keys["guides"] = parts.Length == 3 ? parts[2] : "";
+            var hk = OverlaySettings.kHotkeys;
+            for (int i = 0; i < hk.Length; i++)
+                keys[hk[i].name] = parts.Length == hk.Length ? parts[i] : "";
             s["keys"] = keys;
             s["loadId"] = (double)m_LoadId;
             m_State.Update(MiniJson.Serialize(s, false));

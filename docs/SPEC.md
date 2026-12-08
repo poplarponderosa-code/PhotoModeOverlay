@@ -142,7 +142,7 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 
 - Saves to the screenshots folder in `locations.json` (by default the game's Screenshots folder).
 - **Always** saves the full clean 16:9 frame and a layout file of the same name (format, crop, overlay settings, layers, name).
-- **Rough preview** (optional, on by default): cropped to the format, overlays drawn in (but not guides or margins).
+- **Rough preview** (optional, on by default): cropped to the format, overlays drawn in (but not guides, margins or the YouTube timestamp).
 - **Cropped copy** (Settings, off by default): a clean image cropped to the format, for people not using ModShot. Only written for Thumb; Preview and YouTube clean shots are already the whole frame.
 - **Names:** `Shot_<Format>_<Name>_<YYYY-MM-DD>_<HHMMSS>`, e.g. `Shot_Thumb_Riverbend_2026-12-03_143205.png`; the name part is dropped when the Name field is blank.
 - The game's own copy of the picture (and its `.png.cid`) is removed after it's saved, unless "Keep the game's own copy" is on (as in 0.3.0).
@@ -151,10 +151,22 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 
 ## Folders and settings
 
-- Folders follow `docs/SHARED-FORMATS.md`: `ModsData\Photo Mode Overlay\locations.json` and `Documents\Photo Mode Overlay\` (Presets, Images), with the one-time move from the old Video Thumbnail Overlay folders. A first-time user simply gets the new folders.
+- Folders follow `docs/SHARED-FORMATS.md`: `ModsData\Photo Mode Overlay\locations.json` and `Documents\Photo Mode Overlay\` (Presets, Images). They're created on first run if missing. PMO does not move or read the old Video Thumbnail Overlay folders (only one install ever had them, and it has already been moved), even where the shared formats doc still mentions that move.
 - Folders are set on first run (defaults filled in) and can be changed in **Options → Photo Mode Overlay**, where paths are shown with `~` for the user folder.
 - Options also holds the hotkeys, "Keep the game's own copy", "Also save cropped copy" and max detail.
 - **Back up / Restore** packs Presets, Images and PMO's own settings (`ui_settings.json`, `current_layout.json`; not `locations.json`, whose paths belong to one computer) into one file (see the shared formats doc), saved in the data folder and shown in File Explorer. Restore uses the newest `PMO_Backup_…` file in the data folder (there's no file picker in the game), replaces files with the same names and keeps the rest, then reloads the panel.
+
+## File safety
+
+PMO has no network code and never sends anything off the PC. These rules keep its file handling inside its own folders.
+
+- **No network code.** No web requests, telemetry or update checks. Keep it that way.
+- **Image names:** an image in a preset or layout file is a bare file name only (no `\`, `/`, `:` or `..`) with a .png, .jpg/.jpeg or .webp extension. Anything else is skipped with a note in the log, never loaded. Before loading, check the file really is an image (its first bytes match the format) and is under 20 MB.
+- **Names that become file names** (the Name field, preset names): strip characters Windows doesn't allow in file names (`\ / : * ? " < > |`), control characters, leading/trailing dots and spaces, and `..`; cap at 60 characters. If nothing is left, leave the name out (or use "Preset" for a preset).
+- **Containment check:** after building any path PMO reads, writes, moves or deletes, resolve it to a full path and confirm it is still inside the folder it belongs to (Screenshots, Presets, Images, ModsData\Photo Mode Overlay). If not, stop and log it.
+- **Deleting the game's copy:** delete only the exact screenshot PMO matched for this capture (and its `.png.cid`) in the game's Screenshots folder, nothing found by a looser search. Never follow shortcuts or links when deleting.
+- **Presets and layout files from others** (a friend, ModShot) are data only: unknown keys are kept on re-save but never acted on, and paths inside them follow the rules above.
+- **No hidden code:** features for later phases stay out of the build rather than being hidden or switched off.
 
 ## Onboarding
 
@@ -174,7 +186,7 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 1. **Phase 1 — Frame and capture:** panel and pill in the game's style (format selector, Name, overlay checkboxes, collapse, docking, drag, re-dock, remembered state, hide), the three formats, Thumb crop with tint, Thirds guides, margins, video timestamp badge, PDX Mods badge zone, loading screen zones, capture through the game's picture, `Shot_` names, clean shot and layout file (`format_version` 2), new folders with the one-time move, Options page (folders, hotkeys, keep game copy).
 2. **Phase 2 — Text and images:** per-format layers, + Text / + Image, on-screen editing with the floating toolbar, colour picker, Use name, presets per format.
 3. **Phase 3 — Extra outputs and backup:** rough preview, cropped copy, max detail, Back up / Restore, onboarding pointer, hotkeys in the pill's tooltips (Capture, Hide/show panel, Overlays on/off; showing the current bindings from Options).
-4. **Phase 4 — Later:** leave the YouTube timestamp badge out of the rough preview (like guides and margins), more guide types, more hotkeys (show overlay, pill/panel, cycle format).
+4. **Phase 4 — Later:** leave the YouTube timestamp badge out of the rough preview (like guides and margins), more guide types, more hotkeys: Open / shrink panel (Ctrl+Shift+P) and Next format (Ctrl+Shift+F), both shown in the pill's tooltips (show overlay is the existing Overlays on / off).
 
 Each phase ends with a build to try in the game before the next starts.
 
