@@ -72,7 +72,7 @@ namespace PhotoModeOverlay
             AddBinding(new TriggerBinding<string>(kGroup, "openFolder", which => { Log("openFolder", which); OpenFolder(which); }));
             AddBinding(new TriggerBinding<string>(kGroup, "capture", json => { Log("capture"); OnCapture(json); }));
             AddBinding(new TriggerBinding<string>(kGroup, "savePreset", json => { Log("savePreset"); OnSavePreset(json); }));
-            AddBinding(new TriggerBinding<string>(kGroup, "deletePreset", name => { Log("deletePreset", name); OnDeletePreset(name); }));
+            AddBinding(new TriggerBinding<string>(kGroup, "deletePreset", file => { Log("deletePreset", file); OnDeletePreset(file); }));
             AddBinding(new TriggerBinding<string>(kGroup, "saveWorking", Storage.SaveWorkingLayout));
             AddBinding(new TriggerBinding<string>(kGroup, "saveUi", Storage.SaveUiSettings));
             AddBinding(new TriggerBinding<string>(kGroup, "setActive", v => SetHotkeysActive(v == "1")));
@@ -218,7 +218,11 @@ namespace PhotoModeOverlay
 
         private void OnCapture(string json)
         {
-            if (CaptureRunner.Instance.Busy) return;
+            if (CaptureRunner.Instance.Busy)
+            {
+                if (m_CardBusy) SetMessage("Wait for the preview card to finish, then capture.", "info");
+                return; // a capture already running says so itself
+            }
             if (m_Locations == null) { SetMessage("Folders aren't set: " + (m_LocationsProblem ?? "locations.json is missing."), "error"); return; }
             Refresh(); // the folder may have been removed since the last check
             if (m_FolderProblem != null) { SetMessage(m_FolderProblem, "error"); return; }
@@ -449,17 +453,21 @@ namespace PhotoModeOverlay
             }
         }
 
-        private void OnDeletePreset(string name)
+        /// <summary><paramref name="file"/>: the preset's file name, as loaded (its name may differ).</summary>
+        private void OnDeletePreset(string file)
         {
             if (m_Locations == null) return;
+            var preset = m_Presets.FirstOrDefault(p => string.Equals(p.GetString(Storage.PresetFileKey), file, StringComparison.OrdinalIgnoreCase));
+            string name = preset?.GetString("preset") ?? Path.GetFileNameWithoutExtension(file ?? "");
             try
             {
-                Storage.DeletePreset(m_Locations, name);
+                Storage.DeletePreset(m_Locations, file);
                 m_Presets = Storage.LoadPresets(m_Locations);
                 SetMessage($"Preset \"{name}\" deleted.", "ok");
             }
             catch (Exception e)
             {
+                m_Presets = Storage.LoadPresets(m_Locations);
                 SetMessage("Couldn't delete the preset: " + e.Message, "error");
             }
         }

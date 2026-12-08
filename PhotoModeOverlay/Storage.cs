@@ -94,6 +94,9 @@ namespace PhotoModeOverlay
         /// Saves both folders. Re-reads the file first and only changes our two fields,
         /// so fields ModShot added are kept. Creates Presets\ and Images\.
         /// </summary>
+        public const string NewerLocationsMessage =
+            "locations.json was saved by a newer version (of ModShot or this mod), so the folders weren't changed. Update the mod first.";
+
         public static Locations SaveLocations(string screenshotsDir, string dataDir)
         {
             screenshotsDir = NormalizeDir(screenshotsDir);
@@ -105,6 +108,9 @@ namespace PhotoModeOverlay
                 try { obj = MiniJson.ParseObject(File.ReadAllText(LocationsFile, Encoding.UTF8)); }
                 catch (Exception e) { Mod.log.Warn("Rewriting unreadable locations.json: " + e.Message); }
             }
+            // Shared formats: a reader that sees a higher version leaves the file alone.
+            if (obj != null && obj.GetNumber("format_version", 1) > FormatVersion)
+                throw new InvalidOperationException(NewerLocationsMessage);
             obj ??= new JsonObject();
             obj["format_version"] = (double)FormatVersion;
             obj["screenshots_dir"] = screenshotsDir;
@@ -165,15 +171,24 @@ namespace PhotoModeOverlay
             catch (Exception e)
             {
                 Mod.log.Warn("Couldn't save folder from Options: " + e.Message);
+                if (e is InvalidOperationException) OverlayUISystem.Instance?.ShowMessage(e.Message, "error");
                 return false;
             }
         }
 
         public static void ResetFolders()
         {
-            SaveLocations(DefaultScreenshotsDir, DefaultDataDir);
-            s_LocationsChanged = true;
-            Mod.log.Info("Folders reset to defaults");
+            try
+            {
+                SaveLocations(DefaultScreenshotsDir, DefaultDataDir);
+                s_LocationsChanged = true;
+                Mod.log.Info("Folders reset to defaults");
+            }
+            catch (Exception e)
+            {
+                Mod.log.Warn("Couldn't reset the folders: " + e.Message);
+                OverlayUISystem.Instance?.ShowMessage("Couldn't reset the folders: " + e.Message, "error");
+            }
         }
 
         public static void OpenInExplorer(string dir)
@@ -251,7 +266,27 @@ namespace PhotoModeOverlay
         public static string PresetFileName(string name)
         {
             string clean = CleanName(name);
-            return clean.Length > 0 ? clean : "Preset";
+            if (clean.Length == 0) return "Preset";
+            return IsReservedName(clean) ? clean + "_" : clean;
+        }
+
+        private static readonly string[] ReservedNames =
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        };
+
+        /// <summary>
+        /// True for Windows device names (CON, NUL, COM1…), which can't be used as file names even with
+        /// an extension: "CON.json" opens the console, not a file.
+        /// </summary>
+        public static bool IsReservedName(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName)) return false;
+            int dot = fileName.IndexOf('.');
+            string stem = (dot >= 0 ? fileName.Substring(0, dot) : fileName).TrimEnd(' ');
+            return ReservedNames.Any(r => r.Equals(stem, StringComparison.OrdinalIgnoreCase));
         }
 
         // ---------- Containment (File safety → Containment check) ----------
@@ -324,7 +359,7 @@ namespace PhotoModeOverlay
         {
             if (string.IsNullOrEmpty(name) || name.Length > 255) return false;
             if (name.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || name.Contains("..")) return false;
-            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || IsReservedName(name)) return false;
             return Array.IndexOf(ImageExtensions, Path.GetExtension(name).ToLowerInvariant()) >= 0;
         }
 
@@ -442,6 +477,9 @@ namespace PhotoModeOverlay
 
         // ---------- Presets ----------
 
+        /// <summary>Added to each loaded preset: the file it came from, which may not match its name.</summary>
+        public const string PresetFileKey = "_file";
+
         public static List<JsonObject> LoadPresets(Locations loc)
         {
             var result = new List<JsonObject>();
@@ -457,6 +495,8 @@ namespace PhotoModeOverlay
                     if (string.IsNullOrWhiteSpace(obj.GetString("preset")))
                         obj["preset"] = Path.GetFileNameWithoutExtension(path);
                     DropUnsafeImageLayers(obj.GetArray("layers"), "preset " + Path.GetFileName(path));
+                    // In memory only (the panel deletes by it); SavePreset builds its own object, so it's never written.
+                    obj[PresetFileKey] = Path.GetFileName(path);
                     result.Add(obj);
                 }
                 catch (Exception e) { Mod.log.Warn("Skipped broken preset " + Path.GetFileName(found) + ": " + e.Message); }
@@ -486,22 +526,36 @@ namespace PhotoModeOverlay
             // Replacing a preset: keep the fields this version doesn't write (ModShot's, or newer ones).
             if (File.Exists(path))
             {
-                try
+                JsonObject old = null;
+                try { old = MiniJson.ParseObject(File.ReadAllText(path, Encoding.UTF8)); }
+                catch (Exception e) { Mod.log.Warn("Couldn't read the old preset " + Path.GetFileName(path) + ": " + e.Message); }
+                if (old != null)
                 {
-                    var old = MiniJson.ParseObject(File.ReadAllText(path, Encoding.UTF8));
+                    // One file per name (shared formats), so a preset for another format would be lost.
+                    string oldFormat = old.GetString("format"), newFormat = obj.GetString("format");
+                    if (oldFormat.Length > 0 && newFormat.Length > 0 && !oldFormat.Equals(newFormat, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("a " + FormatLabel(oldFormat) + " preset already has that name. Choose another name.");
                     foreach (var key in old.Keys)
                         if (!obj.Has(key)) obj[key] = old[key];
                 }
-                catch (Exception e) { Mod.log.Warn("Couldn't read the old preset " + Path.GetFileName(path) + ": " + e.Message); }
             }
             WriteTextSafely(path, MiniJson.Serialize(obj));
             return path;
         }
 
-        public static void DeletePreset(Locations loc, string name)
+        private static string FormatLabel(string format) =>
+            format.Equals("thumb", StringComparison.OrdinalIgnoreCase) ? "Thumb 1:1"
+            : format.Equals("preview", StringComparison.OrdinalIgnoreCase) ? "Preview 16:9"
+            : format.Equals("youtube", StringComparison.OrdinalIgnoreCase) ? "YouTube 16:9"
+            : format;
+
+        /// <summary>Deletes a preset by the file it was loaded from (see <see cref="PresetFileKey"/>).</summary>
+        public static void DeletePreset(Locations loc, string fileName)
         {
-            string path = PathIn(loc.PresetsDir, PresetFileName(name) + ".json");
-            if (!File.Exists(path)) return;
+            if (string.IsNullOrEmpty(fileName) || !fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("That isn't a preset file.");
+            string path = PathIn(loc.PresetsDir, fileName);
+            if (!File.Exists(path)) throw new FileNotFoundException("Its file is no longer in the Presets folder.");
             if (IsLinkOrShortcut(path)) throw new IOException("That preset is a link, so it wasn't deleted.");
             File.Delete(path); // presets are small; ModShot's Recycle Bin rule covers the screenshots folder
         }

@@ -1016,8 +1016,11 @@ function PresetRow({ server }) {
   const [confirmDelete, setConfirmDelete] = React.useState("");
   const list = presetsFor(server, s.format);
   const current = s.presets[s.format] || "";
-  const exists = (n) => (server.presets || []).some((p) => (p.preset || "").toLowerCase() === n.trim().toLowerCase());
-  const save = () => { if (!name.trim()) return; savePreset(name); setNaming(false); setName(""); };
+  const sameName = (p, n) => (p.preset || "").toLowerCase() === n.trim().toLowerCase();
+  const exists = (n) => list.some((p) => sameName(p, n));
+  // One file per name: a name another format's preset uses can't be saved here (the C# side checks too).
+  const taken = (n) => (server.presets || []).some((p) => sameName(p, n) && p.format && p.format !== s.format);
+  const save = () => { if (!name.trim() || taken(name)) return; savePreset(name); setNaming(false); setName(""); };
 
   return h(React.Fragment, null,
     h(Row, { label: "Preset" },
@@ -1027,7 +1030,7 @@ function PresetRow({ server }) {
     open ? h("div", { style: { ...POP, margin: "0 0 6rem 30rem", padding: "4rem 0" } },
       list.length === 0 ? h("div", { style: { ...SMALL_TEXT, padding: "4rem 10rem" } }, "No presets for this format yet. Press + to save one.") : null,
       list.map((p) => h("div", {
-        key: p.preset,
+        key: p._file || p.preset,
         style: { display: "flex", alignItems: "center", backgroundColor: p.preset === current ? "rgba(76,179,230,0.35)" : "transparent" },
       },
       h("div", {
@@ -1036,12 +1039,12 @@ function PresetRow({ server }) {
       }, p.preset, p.format ? null : h("span", { style: { ...SMALL_TEXT, marginLeft: "6rem" } }, "any format")),
       h(SmallButton, {
         tip: "Delete this preset",
-        style: { marginRight: "6rem", color: confirmDelete === p.preset ? "#FF6B6B" : "#FFFFFF" },
+        style: { marginRight: "6rem", color: confirmDelete === p._file ? "#FF6B6B" : "#FFFFFF" },
         onClick: () => {
-          if (confirmDelete === p.preset) { api.trigger(G, "deletePreset", p.preset); setConfirmDelete(""); }
-          else setConfirmDelete(p.preset);
+          if (confirmDelete === p._file) { api.trigger(G, "deletePreset", p._file); setConfirmDelete(""); }
+          else setConfirmDelete(p._file);
         },
-      }, confirmDelete === p.preset ? "Delete?" : "×")))) : null,
+      }, confirmDelete === p._file ? "Delete?" : "×")))) : null,
     naming ? h("div", { style: { display: "flex", alignItems: "center", margin: "0 0 6rem 30rem" } },
       h("input", {
         value: name, placeholder: "Preset name",
@@ -1049,7 +1052,9 @@ function PresetRow({ server }) {
         onKeyDown: (e) => { if (e.key === "Enter") save(); },
         style: { ...FIELD, flex: "1 1 auto", width: "auto" },
       }),
-      h(SmallButton, { onClick: save }, name.trim() && exists(name) ? "Replace" : "Save"),
+      name.trim() && taken(name)
+        ? h(SmallButton, { tip: "Another format's preset has this name. Choose another name.", style: { color: "#FF6B6B" } }, "Name taken")
+        : h(SmallButton, { onClick: save }, name.trim() && exists(name) ? "Replace" : "Save"),
       h(SmallButton, { onClick: () => setNaming(false) }, "Cancel")) : null);
 }
 

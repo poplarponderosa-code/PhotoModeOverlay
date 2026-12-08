@@ -155,7 +155,8 @@ namespace PhotoModeOverlay
             string newest = Directory.GetFiles(loc.DataDir, Prefix + "*")
                 .Where(p => p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                 .Where(p => !Storage.IsLinkOrShortcut(p))
-                .OrderByDescending(File.GetLastWriteTimeUtc)
+                // A copied-in backup keeps its old modified time but gets a new creation time.
+                .OrderByDescending(p => Max(File.GetCreationTimeUtc(p), File.GetLastWriteTimeUtc(p)))
                 .FirstOrDefault();
             if (newest == null) throw new FileNotFoundException("No PMO_Backup_… file in the data folder (" + Storage.ToDisplayPath(loc.DataDir) + ").");
 
@@ -173,6 +174,7 @@ namespace PhotoModeOverlay
                 // Plain file names only: nothing in a backup can write outside these folders.
                 string file = Path.GetFileName(name.Substring(slash + 1));
                 if (string.IsNullOrEmpty(file) || file.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                if (Storage.IsReservedName(file)) { Mod.log.Warn("Skipped " + file + " from the backup: Windows doesn't allow that name."); continue; }
 
                 if (folder.Equals("Presets", StringComparison.OrdinalIgnoreCase))
                 {
@@ -205,6 +207,8 @@ namespace PhotoModeOverlay
                 + (settings > 0 ? ", panel settings" : "") + ".";
         }
 
+        private static DateTime Max(DateTime a, DateTime b) => a > b ? a : b;
+
         private static List<KeyValuePair<string, byte[]>> ReadZip(string path)
         {
             var list = new List<KeyValuePair<string, byte[]>>();
@@ -221,6 +225,10 @@ namespace PhotoModeOverlay
                     }
                 }
             }
+            // Same rule as the .json backup: leave a newer version's backup alone.
+            var manifest = list.FirstOrDefault(f => f.Key.Equals("backup.json", StringComparison.OrdinalIgnoreCase));
+            if (manifest.Value != null && MiniJson.ParseObject(Encoding.UTF8.GetString(manifest.Value)).GetNumber("format_version", 1) > 1)
+                throw new InvalidDataException("That backup was made by a newer version.");
             return list;
         }
 
