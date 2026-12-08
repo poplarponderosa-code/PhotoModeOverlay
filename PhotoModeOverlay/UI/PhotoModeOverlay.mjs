@@ -2,7 +2,7 @@
  * Cities: Skylines II UI Module
  *
  * Id: PhotoModeOverlay
- * Version: 2.0.0
+ * Version: 2.0.1
  * Dependencies:
  *
  * Hand-written (no build step). Uses the game's own React and cs2/* modules, and the game's own

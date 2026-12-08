@@ -23,7 +23,7 @@ namespace PhotoModeOverlay
         public const string CapturePrefix = "Shot_";
         public const string OldCapturePrefix = "YTShot_";
 
-        public static string AppVersion = "2.0.0";
+        public static string AppVersion = "2.0.1";
         public static string CreatedBy => "Photo Mode Overlay " + AppVersion;
 
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);

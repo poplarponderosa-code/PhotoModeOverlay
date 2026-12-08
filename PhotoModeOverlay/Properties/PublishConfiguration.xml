@@ -48,7 +48,7 @@ In Options, Photo Mode Overlay: folders, hotkeys, keep the game's own copy of ea
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="" />
 	<!--Version of the mod-->
-	<ModVersion Value="2.0.0" />
+	<ModVersion Value="2.0.1" />
 	<!--Recommended version of the base game to use the mod-->
 	<GameVersion Value="1.7.*" />
 	<!--Dependency for the mod, can be set multiple times-->
@@ -57,8 +57,11 @@ In Options, Photo Mode Overlay: folders, hotkeys, keep the game's own copy of ea
 	<RequiredDLC Value="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-2.0.0
-- First release on PDX Mods. Formerly Video Thumbnail Overlay (0.3), now redesigned for three formats: Thumb 1:1, Preview 16:9 and YouTube 16:9.
+2.0.1
+- Saving a preset under a name another format already uses is now refused instead of replacing it.
+- Deleting a preset now works for presets whose file name differs from their name.
+- Restore picks the backup you copied in most recently.
+- Small fixes: clearer messages, Windows device names (CON, NUL…) as preset names, newer backups and settings left alone.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "twitter", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme", "bluesky"-->
 	<ExternalLink Type="" Url="" />

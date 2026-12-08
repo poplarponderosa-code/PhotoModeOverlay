@@ -12,8 +12,10 @@ Git: `main` holds the released 2.0.0 (unlisted on PDX Mods, ModId 171230 in
 
 ## Releasing an update
 
-Raise the version in both places (`<Version>` in `PhotoModeOverlay.csproj` and
-`ModVersion` in `PublishConfiguration.xml`), add a `ChangeLog` entry, and tell the
+Raise the version in all four places (`<Version>` in `PhotoModeOverlay.csproj`,
+`ModVersion` in `PublishConfiguration.xml`, `AppVersion` in `Storage.cs`, the
+`.mjs` header), replace the `ChangeLog` text with the new version's notes (each
+version keeps its own on PDX Mods), and tell the
 user to publish with the **PublishNewVersion** profile (store text or images only:
 **UpdatePublishedConfiguration**). Never publish yourself.
 
