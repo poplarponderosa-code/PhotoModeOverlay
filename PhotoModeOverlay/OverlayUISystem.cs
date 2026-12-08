@@ -274,12 +274,12 @@ namespace PhotoModeOverlay
                         string baseName = Storage.ShotBaseName(dir, format, clean, DateTime.Now);
 
                         // 1. Clean shot, written as .png.tmp then renamed: any Shot_*.png is always complete.
-                        Storage.WriteBytesSafely(Path.Combine(dir, baseName + ".png"), png);
+                        Storage.WriteBytesSafely(Storage.PathIn(dir, baseName + ".png"), png);
 
                         // 2. Rough preview (panel switch, on by default): cropped to the format, overlays drawn.
                         if (previewTex != null)
                         {
-                            Storage.WriteBytesSafely(Path.Combine(dir, baseName + "_preview.jpg"), previewTex.EncodeToJPG(90));
+                            Storage.WriteBytesSafely(Storage.PathIn(dir, baseName + "_preview.jpg"), previewTex.EncodeToJPG(90));
                             saved.Add("rough preview");
                         }
                         else if (roughPreview) Mod.log.Warn("Rough preview was on but nothing was rendered.");
@@ -287,24 +287,18 @@ namespace PhotoModeOverlay
                         // 3. Cropped copy (Options, off by default): only Thumb differs from the clean shot.
                         if (cropCopy && format == "thumb")
                         {
-                            Storage.WriteBytesSafely(Path.Combine(dir, baseName + "_crop.png"), CaptureRunner.CropPng(png, crop));
+                            Storage.WriteBytesSafely(Storage.PathIn(dir, baseName + "_crop.png"), CaptureRunner.CropPng(png, crop));
                             saved.Add("cropped copy");
                         }
 
                         // 4. Layout file (format_version 2), always saved, always last.
                         //    Starts from what the panel sent, so fields we don't know are kept.
-                        Storage.WriteTextSafely(Path.Combine(dir, baseName + ".json"),
+                        Storage.WriteTextSafely(Storage.PathIn(dir, baseName + ".json"),
                             MiniJson.Serialize(BuildLayoutFile(layout, format, displayName, baseName + ".png", width, height)));
 
                         // The game's own copy (and its .cid file) would be a duplicate of the clean shot.
-                        if (!(Mod.Settings?.KeepGameCopy ?? false))
-                        {
-                            foreach (var path in new[] { gamePath, gamePath + ".cid" })
-                            {
-                                try { if (File.Exists(path)) File.Delete(path); }
-                                catch (Exception e) { Mod.log.Warn("Couldn't remove " + Path.GetFileName(path) + ": " + e.Message); }
-                            }
-                        }
+                        // Only the exact file matched for this capture, in the game's Screenshots folder.
+                        if (!(Mod.Settings?.KeepGameCopy ?? false)) Storage.DeleteGameCopy(gamePath);
 
                         Mod.log.Info($"Captured {baseName} ({width}x{height}) from {Path.GetFileName(gamePath)}");
                         Mod.log.Info("Also saved: " + (saved.Count > 0 ? string.Join(", ", saved) : "nothing else"));
@@ -345,6 +339,7 @@ namespace PhotoModeOverlay
             o["crop"] = CleanCrop(fromPanel.GetObject("crop"), format);
             o["overlays"] = fromPanel.GetObject("overlays") ?? new JsonObject();
             var layers = fromPanel.GetArray("layers") ?? new List<object>();
+            Storage.DropUnsafeImageLayers(layers, "the capture's layout");
             foreach (var l in layers)
                 if (l is JsonObject layer && layer.GetBool("follow_name")) layer["text"] = displayName;
             o["layers"] = layers;

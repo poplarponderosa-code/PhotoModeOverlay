@@ -225,14 +225,158 @@ namespace PhotoModeOverlay
         // ---------- Names ----------
 
         private static readonly char[] Illegal = { '<', '>', ':', '"', '/', '\\', '|', '?', '*' };
+        public const int MaxNameLength = 60;
 
-        /// <summary>Removes characters Windows doesn't allow, keeps spaces.</summary>
+        /// <summary>
+        /// File safety → Names that become file names: removes characters Windows doesn't allow, control
+        /// characters and "..", trims dots and spaces at both ends, and caps it at 60 characters. Keeps
+        /// inner spaces. May return "" (the caller leaves the name out, or uses "Preset").
+        /// </summary>
         public static string CleanName(string name)
         {
             var sb = new StringBuilder();
             foreach (char c in name ?? "")
-                if (c >= 32 && Array.IndexOf(Illegal, c) < 0) sb.Append(c);
-            return sb.ToString().Trim().TrimEnd('.').Trim();
+                if (!char.IsControl(c) && Array.IndexOf(Illegal, c) < 0) sb.Append(c);
+            string s = sb.ToString();
+            while (s.Contains("..")) s = s.Replace("..", ".");
+            s = s.Trim(' ', '.');
+            if (s.Length > MaxNameLength) s = s.Substring(0, MaxNameLength).Trim(' ', '.');
+            return s;
+        }
+
+        /// <summary>The preset's file name (without .json): the cleaned name, or "Preset" if nothing is left.</summary>
+        public static string PresetFileName(string name)
+        {
+            string clean = CleanName(name);
+            return clean.Length > 0 ? clean : "Preset";
+        }
+
+        // ---------- Containment (File safety → Containment check) ----------
+
+        /// <summary>
+        /// <paramref name="dir"/>\<paramref name="fileName"/> as a full path, after checking it is still directly
+        /// inside <paramref name="dir"/>. Throws (and logs) if the name would lead anywhere else.
+        /// </summary>
+        public static string PathIn(string dir, string fileName)
+        {
+            string full = Path.GetFullPath(Path.Combine(dir, fileName ?? ""));
+            if (!IsDirectlyIn(full, dir))
+            {
+                Mod.log.Error("Blocked a path outside its folder: " + full + " (folder: " + dir + ")");
+                throw new IOException("A file name pointed outside its folder.");
+            }
+            return full;
+        }
+
+        /// <summary>True if <paramref name="path"/>, resolved, is a file directly inside <paramref name="dir"/>.</summary>
+        public static bool IsDirectlyIn(string path, string dir)
+        {
+            try
+            {
+                string full = Path.GetFullPath(path);
+                return Path.GetFileName(full).Length > 0 && SamePath(Path.GetDirectoryName(full), dir);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Shortcuts, symbolic links and junctions are never followed or deleted.</summary>
+        public static bool IsLinkOrShortcut(string path)
+        {
+            try
+            {
+                return path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+                    || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+            }
+            catch { return true; } // can't tell: treat it as a link
+        }
+
+        // ---------- Deleting the game's copy ----------
+
+        /// <summary>
+        /// Deletes the game's own copy of this capture (the exact file matched) and its .png.cid, only if it is
+        /// directly in the game's Screenshots folder and isn't a shortcut or link.
+        /// </summary>
+        public static void DeleteGameCopy(string shotPath)
+        {
+            foreach (var path in new[] { shotPath, shotPath + ".cid" })
+            {
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    if (!IsDirectlyIn(path, DefaultScreenshotsDir)) { Mod.log.Error("Not deleting a file outside the game's Screenshots folder: " + path); continue; }
+                    if (IsLinkOrShortcut(path)) { Mod.log.Warn("Not deleting a shortcut or link: " + path); continue; }
+                    File.Delete(path);
+                }
+                catch (Exception e) { Mod.log.Warn("Couldn't remove " + Path.GetFileName(path) + ": " + e.Message); }
+            }
+        }
+
+        // ---------- Image names and files (File safety → Image names) ----------
+
+        public const long MaxImageBytes = 20L * 1024 * 1024;
+        private static readonly string[] ImageExtensions = { ".png", ".jpg", ".jpeg", ".webp" };
+
+        /// <summary>A bare file name (no \, /, : or ..) with a .png, .jpg/.jpeg or .webp extension.</summary>
+        public static bool IsSafeImageName(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.Length > 255) return false;
+            if (name.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || name.Contains("..")) return false;
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+            return Array.IndexOf(ImageExtensions, Path.GetExtension(name).ToLowerInvariant()) >= 0;
+        }
+
+        /// <summary>True if the first bytes match the format the extension promises (PNG, JPEG or WebP).</summary>
+        public static bool LooksLikeImage(byte[] head, string fileName)
+        {
+            if (head == null) return false;
+            bool Starts(params byte[] sig) => head.Length >= sig.Length && !sig.Where((b, i) => head[i] != b).Any();
+            switch (Path.GetExtension(fileName ?? "").ToLowerInvariant())
+            {
+                case ".png": return Starts(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A);
+                case ".jpg":
+                case ".jpeg": return Starts(0xFF, 0xD8, 0xFF);
+                case ".webp":
+                    return Starts(0x52, 0x49, 0x46, 0x46) && head.Length >= 12
+                        && head[8] == 0x57 && head[9] == 0x45 && head[10] == 0x42 && head[11] == 0x50; // RIFF….WEBP
+                default: return false;
+            }
+        }
+
+        /// <summary>Checks an image file before the panel may load it. Returns null if it's fine, else why not.</summary>
+        public static string ImageFileProblem(string path)
+        {
+            try
+            {
+                string name = Path.GetFileName(path);
+                if (!IsSafeImageName(name)) return "not a .png, .jpg or .webp name";
+                if (IsLinkOrShortcut(path)) return "a shortcut or link";
+                var info = new FileInfo(path);
+                if (info.Length > MaxImageBytes) return "larger than 20 MB";
+                var head = new byte[12];
+                int read;
+                using (var fs = File.OpenRead(path)) read = fs.Read(head, 0, head.Length);
+                if (read < head.Length) Array.Resize(ref head, read);
+                return LooksLikeImage(head, name) ? null : "its contents don't match its extension";
+            }
+            catch (Exception e) { return "unreadable (" + e.Message + ")"; }
+        }
+
+        /// <summary>
+        /// Removes image layers whose file isn't a safe bare image name (File safety → Image names), with a note
+        /// in the log. Returns how many were removed.
+        /// </summary>
+        public static int DropUnsafeImageLayers(List<object> layers, string source)
+        {
+            if (layers == null) return 0;
+            int removed = layers.RemoveAll(l =>
+            {
+                if (!(l is JsonObject layer) || layer.GetString("type") != "image") return false;
+                string file = layer.GetString("file");
+                if (IsSafeImageName(file)) return false;
+                Mod.log.Warn("Skipped an image layer in " + source + ": \"" + file + "\" isn't an allowed image file name.");
+                return true;
+            });
+            return removed;
         }
 
         // ---------- Shot_ names (shared formats, format version 2 → Names) ----------
@@ -299,17 +443,20 @@ namespace PhotoModeOverlay
         {
             var result = new List<JsonObject>();
             if (loc == null || !Directory.Exists(loc.PresetsDir)) return result;
-            foreach (var path in Directory.GetFiles(loc.PresetsDir, "*.json").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            foreach (var found in Directory.GetFiles(loc.PresetsDir, "*.json").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
                 try
                 {
+                    string path = PathIn(loc.PresetsDir, Path.GetFileName(found));
+                    if (IsLinkOrShortcut(path)) { Mod.log.Warn("Skipped a preset that is a link: " + Path.GetFileName(path)); continue; }
                     var obj = MiniJson.ParseObject(File.ReadAllText(path, Encoding.UTF8));
                     if (obj.GetNumber("format_version", 1) > FormatVersion) continue;
                     if (string.IsNullOrWhiteSpace(obj.GetString("preset")))
                         obj["preset"] = Path.GetFileNameWithoutExtension(path);
+                    DropUnsafeImageLayers(obj.GetArray("layers"), "preset " + Path.GetFileName(path));
                     result.Add(obj);
                 }
-                catch (Exception e) { Mod.log.Warn("Skipped broken preset " + Path.GetFileName(path) + ": " + e.Message); }
+                catch (Exception e) { Mod.log.Warn("Skipped broken preset " + Path.GetFileName(found) + ": " + e.Message); }
             }
             return result;
         }
@@ -317,19 +464,22 @@ namespace PhotoModeOverlay
         /// <summary>Saves a layout as a preset: image null, map_name "", follow_name text emptied. Keeps a "format" if given.</summary>
         public static string SavePreset(Locations loc, string name, string layoutJson)
         {
-            string clean = CleanName(name);
-            if (clean.Length == 0) throw new ArgumentException("Give the preset a name.");
+            string fileName = PresetFileName(name);
             var obj = MiniJson.ParseObject(layoutJson);
             obj["format_version"] = (double)FormatVersion;
             obj["created_by"] = CreatedBy;
             obj["map_name"] = "";
             obj["image"] = null;
-            obj["preset"] = name.Trim();
+            obj["preset"] = string.IsNullOrWhiteSpace(name) ? fileName : name.Trim();
             if (obj.GetArray("layers") is List<object> layers)
+            {
+                DropUnsafeImageLayers(layers, "the preset being saved");
                 foreach (var l in layers)
                     if (l is JsonObject layer && layer.GetBool("follow_name")) layer["text"] = "";
+            }
             Directory.CreateDirectory(loc.PresetsDir);
-            string path = Path.Combine(loc.PresetsDir, clean + ".json");
+            string path = PathIn(loc.PresetsDir, fileName + ".json");
+            if (File.Exists(path) && IsLinkOrShortcut(path)) throw new IOException("A preset with that name is a link, so it wasn't replaced.");
             // Replacing a preset: keep the fields this version doesn't write (ModShot's, or newer ones).
             if (File.Exists(path))
             {
@@ -347,20 +497,31 @@ namespace PhotoModeOverlay
 
         public static void DeletePreset(Locations loc, string name)
         {
-            string path = Path.Combine(loc.PresetsDir, CleanName(name) + ".json");
-            if (File.Exists(path)) File.Delete(path); // presets are small; ModShot's Recycle Bin rule covers the screenshots folder
+            string path = PathIn(loc.PresetsDir, PresetFileName(name) + ".json");
+            if (!File.Exists(path)) return;
+            if (IsLinkOrShortcut(path)) throw new IOException("That preset is a link, so it wasn't deleted.");
+            File.Delete(path); // presets are small; ModShot's Recycle Bin rule covers the screenshots folder
         }
 
         // ---------- Images ----------
 
+        /// <summary>
+        /// The images the panel may load: allowed names, real image contents, at most 20 MB. Other image-like
+        /// files are left out with a note in the log; anything else in the folder is ignored.
+        /// </summary>
         public static List<string> ListImages(Locations loc)
         {
             var result = new List<string>();
             if (loc == null || !Directory.Exists(loc.ImagesDir)) return result;
-            foreach (var path in Directory.GetFiles(loc.ImagesDir))
+            foreach (var found in Directory.GetFiles(loc.ImagesDir))
             {
-                string ext = Path.GetExtension(path).ToLowerInvariant();
-                if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") result.Add(Path.GetFileName(path));
+                string name = Path.GetFileName(found);
+                if (Array.IndexOf(ImageExtensions, Path.GetExtension(name).ToLowerInvariant()) < 0) continue; // not an image
+                string problem;
+                try { problem = ImageFileProblem(PathIn(loc.ImagesDir, name)); }
+                catch (Exception e) { problem = e.Message; }
+                if (problem != null) { Mod.log.Warn("Skipped image " + name + ": " + problem); continue; }
+                result.Add(name);
             }
             result.Sort(StringComparer.OrdinalIgnoreCase);
             return result;
@@ -368,10 +529,24 @@ namespace PhotoModeOverlay
 
         // ---------- Working layout (remembered between sessions) ----------
 
+        /// <summary>The working layout as saved, minus image layers with unsafe file names.</summary>
         public static string LoadWorkingLayout()
         {
-            try { return File.Exists(WorkingLayoutFile) ? File.ReadAllText(WorkingLayoutFile, Encoding.UTF8) : ""; }
+            string text;
+            try { text = File.Exists(WorkingLayoutFile) ? File.ReadAllText(WorkingLayoutFile, Encoding.UTF8) : ""; }
             catch (Exception e) { Mod.log.Warn("Could not read working layout: " + e.Message); return ""; }
+            if (text.Length == 0) return text;
+            try
+            {
+                var obj = MiniJson.ParseObject(text);
+                int removed = DropUnsafeImageLayers(obj.GetArray("layers"), "the working layout");
+                if (obj.GetObject("formats") is JsonObject formats)
+                    foreach (var key in formats.Keys.ToList())
+                        if (formats.GetObject(key) is JsonObject f)
+                            removed += DropUnsafeImageLayers(f.GetArray("layers"), "the working layout (" + key + ")");
+                return removed > 0 ? MiniJson.Serialize(obj, false) : text;
+            }
+            catch { return ""; } // unreadable: the panel starts fresh, as it would anyway
         }
 
         public static void SaveWorkingLayout(string json) => SaveJsonText(WorkingLayoutFile, json, "working layout");

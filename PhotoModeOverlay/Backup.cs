@@ -126,6 +126,7 @@ namespace PhotoModeOverlay
             foreach (var path in Directory.GetFiles(dir).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
                 if (path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                if (Storage.IsLinkOrShortcut(path)) { Mod.log.Warn("Left a link out of the backup: " + path); continue; }
                 AddFile(files, zipFolder + "/" + Path.GetFileName(path), path);
             }
         }
@@ -138,8 +139,8 @@ namespace PhotoModeOverlay
 
         private static string FreeName(string dir, string baseName, string ext)
         {
-            string path = Path.Combine(dir, baseName + ext);
-            for (int n = 2; File.Exists(path); n++) path = Path.Combine(dir, baseName + "_" + n + ext);
+            string path = Storage.PathIn(dir, baseName + ext);
+            for (int n = 2; File.Exists(path); n++) path = Storage.PathIn(dir, baseName + "_" + n + ext);
             return path;
         }
 
@@ -153,6 +154,7 @@ namespace PhotoModeOverlay
 
             string newest = Directory.GetFiles(loc.DataDir, Prefix + "*")
                 .Where(p => p.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                .Where(p => !Storage.IsLinkOrShortcut(p))
                 .OrderByDescending(File.GetLastWriteTimeUtc)
                 .FirstOrDefault();
             if (newest == null) throw new FileNotFoundException("No PMO_Backup_… file in the data folder (" + Storage.ToDisplayPath(loc.DataDir) + ").");
@@ -174,11 +176,19 @@ namespace PhotoModeOverlay
 
                 if (folder.Equals("Presets", StringComparison.OrdinalIgnoreCase))
                 {
-                    Storage.WriteBytesSafely(Path.Combine(loc.PresetsDir, file), f.Value); presets++;
+                    if (!file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) { Mod.log.Warn("Skipped " + file + " from the backup: not a preset."); continue; }
+                    string target = Storage.PathIn(loc.PresetsDir, file);
+                    if (File.Exists(target) && Storage.IsLinkOrShortcut(target)) { Mod.log.Warn("Skipped " + file + " from the backup: the preset there is a link."); continue; }
+                    Storage.WriteBytesSafely(target, f.Value); presets++;
                 }
                 else if (folder.Equals("Images", StringComparison.OrdinalIgnoreCase))
                 {
-                    Storage.WriteBytesSafely(Path.Combine(loc.ImagesDir, file), f.Value); images++;
+                    // Same checks as the Images folder itself: allowed name, real image contents, at most 20 MB.
+                    if (!Storage.IsSafeImageName(file) || f.Value.Length > Storage.MaxImageBytes || !Storage.LooksLikeImage(f.Value, file))
+                    { Mod.log.Warn("Skipped " + file + " from the backup: not an allowed image."); continue; }
+                    string target = Storage.PathIn(loc.ImagesDir, file);
+                    if (File.Exists(target) && Storage.IsLinkOrShortcut(target)) { Mod.log.Warn("Skipped " + file + " from the backup: the image there is a link."); continue; }
+                    Storage.WriteBytesSafely(target, f.Value); images++;
                 }
                 else if (folder.Equals("Settings", StringComparison.OrdinalIgnoreCase))
                 {

@@ -801,7 +801,7 @@ function ImageList({ server, current, onPick }) {
   const images = server.images || [];
   return h("div", { style: { ...POP, padding: "4rem 0" } },
     h("div", { style: { ...SMALL_TEXT, padding: "2rem 10rem 4rem", textTransform: "uppercase", fontSize: "11rem" } }, "Images folder"),
-    images.length === 0 ? h("div", { style: { ...SMALL_TEXT, padding: "4rem 10rem" } }, "No images yet. Put PNG or JPG files in the Images folder, then press Refresh.") : null,
+    images.length === 0 ? h("div", { style: { ...SMALL_TEXT, padding: "4rem 10rem" } }, "No images yet. Put PNG, JPG or WebP files (up to 20 MB) in the Images folder, then press Refresh.") : null,
     h("div", { style: { maxHeight: "220rem", overflowY: "auto" } },
       images.map((f) => h("div", {
         key: f, onClick: () => onPick(f),
@@ -1410,7 +1410,7 @@ function SelectHandle({ style, onMouseDown, round: isRound }) {
  * One layer, drawn in a stand-in font (the layer records the real one). The anchor is (x, y) in the crop;
  * text hangs from its alignment edge, images from their centre; rotation is around the anchor.
  */
-function LayerView({ layer, cw, ch, cropRef, selected, editing, interactive, imageHost, revision, mapName }) {
+function LayerView({ layer, cw, ch, cropRef, selected, editing, interactive, imageHost, images, revision, mapName }) {
   const [broken, setBroken] = React.useState(false);
   const [ratio, setRatio] = React.useState(0); // image height / width, once it has loaded
   const bodyRef = React.useRef(null);
@@ -1535,8 +1535,10 @@ function LayerView({ layer, cw, ch, cropRef, selected, editing, interactive, ima
       }) : null);
   } else {
     const w = num(layer.width, 0.15) * cw;
-    const src = imageHost + encodeURIComponent(layer.file || "") + "?r=" + revision;
-    body = broken
+    // Only images the mod has checked (allowed name, real image, at most 20 MB) are ever loaded.
+    const known = typeof layer.file === "string" ? (images || []).find((f) => f.toLowerCase() === layer.file.toLowerCase()) : undefined;
+    const src = known ? imageHost + encodeURIComponent(known) + "?r=" + revision : "";
+    body = broken || !known
       ? h("div", {
         style: {
           width: w + "px", height: w * 0.6 + "px", border: "2px solid #FFFFFF", backgroundColor: "rgba(0,0,0,0.4)", color: "#FFFFFF",
@@ -1917,7 +1919,7 @@ function Overlays({ server, preview }) {
     }, list.map((layer) => h(LayerView, {
       key: layer.id, layer, cw: crop.w, ch: crop.h, cropRef,
       selected: !!selected && selected.id === layer.id, editing: s.editingId === layer.id, interactive,
-      imageHost: server.imageHost || "", revision: server.revision || 0, mapName: s.mapName.trim(),
+      imageHost: server.imageHost || "", images: server.images || [], revision: server.revision || 0, mapName: s.mapName.trim(),
     })),
     s.snapLines && !preview ? s.snapLines.x.map((x, i) => box("sx" + i, x - 1, 0, 2, crop.h, { backgroundColor: ACCENT })) : null,
     s.snapLines && !preview ? s.snapLines.y.map((y, i) => box("sy" + i, 0, y - 1, crop.w, 2, { backgroundColor: ACCENT })) : null));
