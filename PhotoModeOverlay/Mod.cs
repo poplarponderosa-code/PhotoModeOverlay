@@ -20,9 +20,6 @@ namespace PhotoModeOverlay
             if (v != null) Storage.AppVersion = $"{v.Major}.{v.Minor}.{v.Build}";
             log.Info($"Photo Mode Overlay {Storage.AppVersion} loading");
 
-            // 0.x folders (ModsData and Documents\Video Thumbnail Overlay) move across once, before anything reads them.
-            Storage.MoveOldFoldersOnce();
-
             // Options page (folders, capture, hotkeys). If this fails, the panel falls back to its own key handling.
             try
             {

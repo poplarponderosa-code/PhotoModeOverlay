@@ -20,7 +20,6 @@ namespace PhotoModeOverlay
         /// <summary>format_version for capture layout files (Shot_…json).</summary>
         public const int LayoutFormatVersion = 2;
         public const string FolderName = "Photo Mode Overlay"; // fixed, even if the display name changes
-        public const string OldFolderName = "Video Thumbnail Overlay"; // 0.x folders, moved across once (see MoveOldFoldersOnce)
         public const string CapturePrefix = "Shot_";
         public const string OldCapturePrefix = "YTShot_";
 
@@ -33,9 +32,6 @@ namespace PhotoModeOverlay
 
         /// <summary>...\LocalLow\Colossal Order\Cities Skylines II\ModsData\Photo Mode Overlay</summary>
         public static string ModsDataDir => Path.Combine(Application.persistentDataPath, "ModsData", FolderName);
-        public static string OldModsDataDir => Path.Combine(Application.persistentDataPath, "ModsData", OldFolderName);
-        public static string OldDefaultDataDir =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), OldFolderName);
         public static string LocationsFile => Path.Combine(ModsDataDir, "locations.json");
         public static string WorkingLayoutFile => Path.Combine(ModsDataDir, "current_layout.json");
         public static string UiSettingsFile => Path.Combine(ModsDataDir, "ui_settings.json");
@@ -118,101 +114,6 @@ namespace PhotoModeOverlay
             EnsureImagesFolder(loc);
             WriteTextSafely(LocationsFile, MiniJson.Serialize(obj));
             return loc;
-        }
-
-        // ---------- One-time move from the 0.x (Video Thumbnail Overlay) folders ----------
-
-        /// <summary>
-        /// Shared formats, format version 2 → Folders → First run: if the new locations.json doesn't
-        /// exist but the old ModsData folder does, move its files across once. The data folder moves too,
-        /// but only if it's still the old default; a folder the user picked stays where it is.
-        /// Never overwrites a file that already exists in the new place. Safe to call on every start.
-        /// </summary>
-        public static void MoveOldFoldersOnce()
-        {
-            try
-            {
-                if (File.Exists(LocationsFile) || !Directory.Exists(OldModsDataDir)) return;
-                Mod.log.Info("Moving the old Video Thumbnail Overlay folders across: " + OldModsDataDir + " → " + ModsDataDir);
-
-                int skipped = MoveContents(OldModsDataDir, ModsDataDir);
-                TryDeleteIfEmpty(OldModsDataDir);
-                if (skipped > 0) Mod.log.Warn(skipped + " file(s) were already in the new ModsData folder and were left in the old one.");
-
-                var loc = LoadLocations(out string problem);
-                if (loc == null)
-                {
-                    // No usable record moved across: the normal first run creates the new defaults.
-                    if (problem != null) Mod.log.Warn("Moved locations.json can't be used: " + problem);
-                    return;
-                }
-
-                string dataDir = loc.DataDir;
-                if (SamePath(loc.DataDir, OldDefaultDataDir) && Directory.Exists(OldDefaultDataDir))
-                {
-                    string target = DefaultDataDir;
-                    try
-                    {
-                        if (!Directory.Exists(target))
-                        {
-                            Directory.Move(OldDefaultDataDir, target);
-                        }
-                        else
-                        {
-                            int left = MoveContents(OldDefaultDataDir, target);
-                            if (left > 0) Mod.log.Warn(left + " file(s) with the same name were already in " + target + " and were left in " + OldDefaultDataDir);
-                            TryDeleteIfEmpty(OldDefaultDataDir);
-                        }
-                        dataDir = target;
-                        Mod.log.Info("Data folder moved to " + target);
-                    }
-                    catch (Exception e)
-                    {
-                        Mod.log.Warn("Couldn't move the data folder, keeping " + OldDefaultDataDir + ": " + e.Message);
-                    }
-                }
-                else if (!SamePath(loc.DataDir, OldDefaultDataDir))
-                {
-                    Mod.log.Info("Data folder was picked by the user, left where it is: " + loc.DataDir);
-                }
-
-                // Re-saves locations.json (keeps unknown fields) with the new data folder and updated_by.
-                SaveLocations(loc.ScreenshotsDir, dataDir);
-                Mod.log.Info("Folders after the move: " + loc.ScreenshotsDir + " | " + dataDir);
-            }
-            catch (Exception e)
-            {
-                Mod.log.Error("Moving the old folders failed: " + e);
-            }
-        }
-
-        /// <summary>Moves every file under <paramref name="from"/> into <paramref name="to"/>, keeping sub-folders.
-        /// A file whose name is already taken is left behind. Returns how many were left.</summary>
-        private static int MoveContents(string from, string to)
-        {
-            int skipped = 0;
-            Directory.CreateDirectory(to);
-            foreach (var file in Directory.GetFiles(from))
-            {
-                string dest = Path.Combine(to, Path.GetFileName(file));
-                if (File.Exists(dest)) { skipped++; continue; }
-                File.Move(file, dest);
-            }
-            foreach (var dir in Directory.GetDirectories(from))
-            {
-                skipped += MoveContents(dir, Path.Combine(to, Path.GetFileName(dir)));
-                TryDeleteIfEmpty(dir);
-            }
-            return skipped;
-        }
-
-        private static void TryDeleteIfEmpty(string dir)
-        {
-            try
-            {
-                if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
-            }
-            catch (Exception e) { Mod.log.Warn("Couldn't remove the empty folder " + dir + ": " + e.Message); }
         }
 
         /// <summary>True for the game's own Screenshots folder (where photo mode saves its pictures).</summary>
