@@ -4,24 +4,22 @@ Cities: Skylines II mod that frames photo mode shots for PDX Mods thumbnails,
 PDX Mods previews and YouTube thumbnails, and saves them for ModShot.
 C# (.NET Framework 4.8, the official CS2 modding toolchain) plus a hand-written
 UI module (`.mjs`, the game's React and `cs2/*` modules, no UI build step).
-The repo folder is `PhotoModeOverlay`, but the project, assembly, namespace and
-`.mjs` inside it are still named `VideoThumbnailOverlay` (the 0.x name).
-Git: `main` holds Video Thumbnail Overlay 0.3.0; all 2.0 work happens on `v2`.
+The project, assembly, namespace and UI module (`PhotoModeOverlay.mjs`) are all
+named `PhotoModeOverlay`.
+Git: `main` holds the released 2.0.0 (unlisted on PDX Mods, ModId 171230 in
+`Properties/PublishConfiguration.xml`). New work happens on `v2`; merge it into
+`main` only when the user asks. There is no remote.
 
-## First task on v2
+## Releasing an update
 
-Before any Phase 1 work, rename the project to Photo Mode Overlay in one go:
-project folder and `.csproj`, `.slnx` entry, assembly name, root namespace, the UI
-module file (`PhotoModeOverlay.mjs`, matching the DLL name) and its binding group,
-the Options page's `FileLocation`, and the photo mode button label.
-Then tell the user, in plain steps, to:
-- delete the old `VideoThumbnailOverlay` folder from the game's `Mods` folder
-  (otherwise both mods load), and
-- expect the Options page settings (hotkeys and so on) to reset once.
+Raise the version in both places (`<Version>` in `PhotoModeOverlay.csproj` and
+`ModVersion` in `PublishConfiguration.xml`), add a `ChangeLog` entry, and tell the
+user to publish with the **PublishNewVersion** profile (store text or images only:
+**UpdatePublishedConfiguration**). Never publish yourself.
 
 ## Specs
 
-- Follow `docs/SPEC.md` (Photo Mode Overlay 2.0). **Build Phase 1 only** until told otherwise.
+- Follow `docs/SPEC.md` (Photo Mode Overlay 2.0). Phases 1–5 are built; start new work only when the user asks.
 - Follow `docs/SHARED-FORMATS.md` for everything ModShot also reads or writes:
   `Shot_` file names, folders, `locations.json`, layout files (`format_version` 2),
   presets, images. If the two docs disagree, `SHARED-FORMATS.md` wins.
