@@ -19,13 +19,16 @@ namespace PhotoModeOverlay
     {
         public const string kGroup = "PhotoModeOverlay";
         private const string kImageHost = "pmo-images";
+        private const string kCardHost = "pmo-card";
 
         private ValueBinding<string> m_State;
         private Storage.Locations m_Locations;
         private string m_LocationsProblem;
         private List<JsonObject> m_Presets = new List<JsonObject>();
         private List<string> m_Images = new List<string>();
-        private string m_RegisteredImagesDir;
+        private readonly Dictionary<string, string> m_RegisteredHosts = new Dictionary<string, string>(); // host → folder
+        private int m_CardRevision; // 0 until the preview card is first refreshed this session
+        private bool m_CardBusy;
         private string m_Message = "";
         private string m_MessageKind = "info";
         private int m_MessageId;
@@ -74,6 +77,7 @@ namespace PhotoModeOverlay
             AddBinding(new TriggerBinding<string>(kGroup, "saveUi", Storage.SaveUiSettings));
             AddBinding(new TriggerBinding<string>(kGroup, "setActive", v => SetHotkeysActive(v == "1")));
             AddBinding(new TriggerBinding<string>(kGroup, "cursor", v => { Log("cursor", v); OnCursor(v); }));
+            AddBinding(new TriggerBinding<string>(kGroup, "cardRefresh", w => { Log("cardRefresh", w); OnCardRefresh(w); }));
             Refresh();
         }
 
@@ -115,7 +119,7 @@ namespace PhotoModeOverlay
                         // Inside an existing data folder, Presets\ and Images\ are ours to create.
                         Storage.EnsureImagesFolder(m_Locations);
                         Directory.CreateDirectory(m_Locations.PresetsDir);
-                        RegisterImageHost(m_Locations.ImagesDir);
+                        RegisterHost(kImageHost, m_Locations.ImagesDir);
                     }
                 }
                 m_Presets = Storage.LoadPresets(m_Locations);
@@ -168,6 +172,8 @@ namespace PhotoModeOverlay
             s["working"] = Storage.LoadWorkingLayout();
             s["ui"] = Storage.LoadUiSettings();
             s["busy"] = CaptureRunner.Instance.Busy;
+            s["cardBusy"] = m_CardBusy;
+            s["cardSrc"] = m_CardRevision > 0 ? "coui://" + kCardHost + "/" + Storage.CardFile + "?r=" + m_CardRevision : "";
             s["message"] = m_Message;
             s["messageKind"] = m_MessageKind;
             s["messageId"] = (double)m_MessageId;
@@ -377,6 +383,51 @@ namespace PhotoModeOverlay
             m_Shutter.Update(stage + ":" + m_ShutterCount);
         }
 
+        // ---------- YouTube preview card ----------
+
+        /// <summary>
+        /// Grabs the screen with only the overlays showing (like the rough preview) at the card's size, saves it
+        /// as ModsData\Photo Mode Overlay\Card\youtube_card.jpg and tells the panel to show it.
+        /// <paramref name="widthText"/> is the card's width in screen pixels, as the panel draws it.
+        /// </summary>
+        private void OnCardRefresh(string widthText)
+        {
+            if (CaptureRunner.Instance.Busy) { SetMessage("Wait for the capture to finish, then refresh the card.", "info"); return; }
+            if (!int.TryParse(widthText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int width) || width <= 0)
+                width = Mathf.RoundToInt(360f * Screen.width / 1920f);
+            width = Mathf.Clamp(width, 64, 1280);
+            int height = Mathf.Max(1, Mathf.RoundToInt(width * 9f / 16f));
+
+            m_CardBusy = true;
+            CaptureRunner.Instance.Grab(
+                pose: () => SendShutter("preview"),
+                endPose: () => SendShutter("done"),
+                width, height,
+                onDone: tex =>
+                {
+                    try
+                    {
+                        if (tex == null) { SetMessage("Couldn't refresh the preview card. See the log for details.", "error", false); return; }
+                        Directory.CreateDirectory(Storage.CardDir);
+                        Storage.WriteBytesSafely(Storage.PathIn(Storage.CardDir, Storage.CardFile), tex.EncodeToJPG(92));
+                        RegisterHost(kCardHost, Storage.CardDir);
+                        m_CardRevision++;
+                    }
+                    catch (Exception e)
+                    {
+                        Mod.log.Error("Saving the preview card failed: " + e);
+                        SetMessage("Couldn't refresh the preview card: " + e.Message, "error", false);
+                    }
+                    finally
+                    {
+                        if (tex != null) UnityEngine.Object.Destroy(tex);
+                        m_CardBusy = false;
+                        Publish();
+                    }
+                });
+            Publish(); // shows "Refreshing…"
+        }
+
         // ---------- Presets ----------
 
         private void OnSavePreset(string json)
@@ -504,13 +555,14 @@ namespace PhotoModeOverlay
         // ---------- Images in the UI ----------
 
         /// <summary>
-        /// Lets the panel show files from the Images folder as coui://pmo-images/&lt;file&gt;.
+        /// Lets the panel show files from a folder as coui://&lt;host&gt;/&lt;file&gt; (the Images folder, the preview card).
         /// Called through reflection so a change to the game's UI API can't stop the mod loading;
         /// if it fails, images show as named placeholders instead.
         /// </summary>
-        private void RegisterImageHost(string imagesDir)
+        private void RegisterHost(string host, string dir)
         {
-            if (string.Equals(m_RegisteredImagesDir, imagesDir, StringComparison.OrdinalIgnoreCase)) return;
+            m_RegisteredHosts.TryGetValue(host, out string registered);
+            if (string.Equals(registered, dir, StringComparison.OrdinalIgnoreCase)) return;
             try
             {
                 var managerType = AppDomain.CurrentDomain.GetAssemblies()
@@ -520,10 +572,10 @@ namespace PhotoModeOverlay
                 if (uiSystem == null) { Mod.log.Warn("UI system not found; images will show as placeholders."); return; }
 
                 var methods = uiSystem.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance);
-                if (m_RegisteredImagesDir != null)
+                if (registered != null)
                 {
                     var remove = methods.FirstOrDefault(m => m.Name == "RemoveHostLocation" && m.GetParameters().Length == 1);
-                    remove?.Invoke(uiSystem, new object[] { kImageHost });
+                    remove?.Invoke(uiSystem, new object[] { host });
                 }
                 var add = methods.FirstOrDefault(m =>
                 {
@@ -534,18 +586,18 @@ namespace PhotoModeOverlay
 
                 var ps = add.GetParameters();
                 var args = new object[ps.Length];
-                args[0] = kImageHost;
-                args[1] = imagesDir;
+                args[0] = host;
+                args[1] = dir;
                 for (int i = 2; i < ps.Length; i++)
                     args[i] = ps[i].HasDefaultValue ? ps[i].DefaultValue
                         : ps[i].ParameterType.IsValueType ? Activator.CreateInstance(ps[i].ParameterType) : null;
                 add.Invoke(uiSystem, args);
-                m_RegisteredImagesDir = imagesDir;
-                Mod.log.Info("Images folder registered for the UI: " + imagesDir);
+                m_RegisteredHosts[host] = dir;
+                Mod.log.Info("Folder registered for the UI as " + host + ": " + dir);
             }
             catch (Exception e)
             {
-                Mod.log.Warn("Couldn't register the images folder for the UI: " + e.Message);
+                Mod.log.Warn("Couldn't register " + dir + " for the UI: " + e.Message);
             }
         }
     }

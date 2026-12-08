@@ -35,6 +35,9 @@ namespace PhotoModeOverlay
         public static string LocationsFile => Path.Combine(ModsDataDir, "locations.json");
         public static string WorkingLayoutFile => Path.Combine(ModsDataDir, "current_layout.json");
         public static string UiSettingsFile => Path.Combine(ModsDataDir, "ui_settings.json");
+        /// <summary>The YouTube preview card's last grab (PMO's own, overwritten each refresh).</summary>
+        public static string CardDir => Path.Combine(ModsDataDir, "Card");
+        public const string CardFile = "youtube_card.jpg";
 
         public static string DefaultScreenshotsDir => Path.Combine(Application.persistentDataPath, "Screenshots");
 

@@ -99,7 +99,8 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 2. **Hide all UI:** the game's own Hide UI icon (`Media/PhotoMode/HideUIOn.svg`), same look as the game's button. Hides the game's UI and the pill; the overlays stay. Bringing the game's UI back (or the PMO button, or the hide hotkey) brings the pill back.
 3. **Format badge:** fills the space between, shows purpose and ratio ("THUMB 1:1"). Click to cycle formats.
 4. **Overlay master toggle:** corners-and-thirds icon. On = the game's blue; off = plain button, icon at about 40%. Turning it back on restores the previous mix of individual switches.
-5. **Expand / collapse:** chevron; points the way the panel will open, and the other way to close it (see Docking).
+5. **YouTube preview card** *(Phase 5, YouTube format only)*: opens or closes the card (see YouTube preview card).
+6. **Expand / collapse:** chevron; points the way the panel will open, and the other way to close it (see Docking).
 
 - Buttons are 40 × 40 squares like the game panel's bottom row.
 - **Draggable** by the grip; see Docking for where it goes and which way it opens.
@@ -149,6 +150,18 @@ All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short
 - Optional **max detail** (as in 0.3.0): raise level of detail, wait, capture, restore. In Options, with the wait in seconds (1–10, default 3).
 - The rough preview is a render of the screen with the game's UI, the panel and the pill hidden for that moment, so only the overlays show; at most 1920 × 1080.
 
+## YouTube preview card
+
+Shows the shot as it will look in YouTube's home feed, so you can check the text and images read at that size. *(Phase 5.)*
+
+- **Only in the YouTube format.** Opened and closed by its own pill button; whether it's open is remembered.
+- **Where:** a small card beside the pill (or the open panel), on the side with more room. It moves with the pill and hides whenever the pill or panel does (hide hotkey, Hide all UI, capture).
+- **Size:** YouTube's home feed size, about 360 × 202 at 1920 × 1080, scaled with the screen width. One size only.
+- **Contents:** the frame with the text and images layers, and the red 00:00 badge in the bottom-right corner at feed size. Nothing else: no title or channel line, no guides or margins.
+- **Refresh button only:** the card shows the last grab until Refresh is pressed. A refresh hides the game's UI, the panel and the pill for a moment (like the rough preview) and grabs a small copy of the screen, so it flickers once. It never refreshes by itself.
+- Before the first refresh in a session, the card says to press Refresh. Refresh is unavailable during a capture, and capture during a refresh.
+- The grab is kept in `ModsData\Photo Mode Overlay\Card\` (PMO's own, overwritten each time, never shared with ModShot).
+
 ## Folders and settings
 
 - Folders follow `docs/SHARED-FORMATS.md`: `ModsData\Photo Mode Overlay\locations.json` and `Documents\Photo Mode Overlay\` (Presets, Images). They're created on first run if missing. PMO does not move or read the old Video Thumbnail Overlay folders (only one install ever had them, and it has already been moved), even where the shared formats doc still mentions that move.
@@ -187,6 +200,7 @@ PMO has no network code and never sends anything off the PC. These rules keep it
 2. **Phase 2 — Text and images:** per-format layers, + Text / + Image, on-screen editing with the floating toolbar, colour picker, Use name, presets per format.
 3. **Phase 3 — Extra outputs and backup:** rough preview, cropped copy, max detail, Back up / Restore, onboarding pointer, hotkeys in the pill's tooltips (Capture, Hide/show panel, Overlays on/off; showing the current bindings from Options).
 4. **Phase 4 — Later:** leave the YouTube timestamp badge out of the rough preview (like guides and margins), more guide types, more hotkeys: Open / shrink panel (Ctrl+Shift+P) and Next format (Ctrl+Shift+F), both shown in the pill's tooltips (show overlay is the existing Overlays on / off).
+5. **Phase 5 — YouTube preview card:** pill button, card beside the pill, Refresh, red 00:00 badge (see YouTube preview card).
 
 Each phase ends with a build to try in the game before the next starts.
 
@@ -203,11 +217,11 @@ Each phase ends with a build to try in the game before the next starts.
 ## Open questions
 
 - [x] Guide types: Thirds, Centre lines, Golden ratio, Diagonals (see Overlays).
-- [ ] Hotkeys beyond capture, hide panel and guides: show overlay, pill/panel, cycle format.
+- [x] Hotkeys beyond capture, hide panel and guides: Open / shrink panel and Next format (Phase 4).
 - [x] Default pill position on first run: docked on the game panel (see Docking).
 - [x] Game panel collapsed with «: it doesn't collapse; « opens the cinematic tracking options. The only "panel gone" case is Hide UI, covered in Docking.
 - [ ] *(Later)* Working alongside the game's cinematic tracking options (the « button), e.g. framing shots for cinematics.
-- [ ] *(Optional, Phase 4)* YouTube preview card: a small picture-in-picture showing the shot at YouTube feed size, with the text and images layers, the red 00:00 badge and a title placeholder. Not a live second camera, which would be too heavy; refresh on demand (a Preview button) or once the camera stops moving, by hiding PMO's UI for one frame like capture does and grabbing a small copy. Open: is it worth the brief flicker on refresh, or is ModShot (real fonts, no game cost) the better place for it?
+- [x] YouTube preview card: built in PMO (Phase 5), refreshed only on demand, home feed size, no title placeholder (see YouTube preview card).
 - [x] Menu and loading layout: screenshots in; see the Loading screen overlay and the table of where the preview shows.
 - [x] Overlays with the game's UI hidden: possible, and always on (see Pill).
 

@@ -100,9 +100,9 @@ namespace PhotoModeOverlay
                 if (found != null && previewPose != null)
                 {
                     previewPose();
-                    yield return new WaitForSecondsRealtime(0.6f); // let the panel redraw and the game's UI fade out
+                    yield return new WaitForSecondsRealtime(kPoseSeconds); // let the panel redraw and the game's UI fade out
                     yield return new WaitForEndOfFrame();
-                    try { preview = RenderPreview(previewCrop); }
+                    try { preview = RenderPreview(previewCrop, PreviewMaxWidth, PreviewMaxHeight); }
                     catch (Exception e) { Mod.log.Error("Rough preview failed: " + e); }
                     try { endPose?.Invoke(); } catch (Exception e) { Mod.log.Warn("Restoring the panel failed: " + e.Message); }
                 }
@@ -120,6 +120,40 @@ namespace PhotoModeOverlay
                 onFailed(error);
             }
         }
+
+        /// <summary>
+        /// YouTube preview card: ask the panel to show only the overlays (the game's UI, our panel and pill
+        /// hidden), render the screen at <paramref name="width"/> × <paramref name="height"/>, then put the panel back.
+        /// Nothing is saved here; <paramref name="onDone"/> gets the texture (null if it failed) and owns it.
+        /// </summary>
+        public void Grab(Action pose, Action endPose, int width, int height, Action<Texture2D> onDone)
+        {
+            if (Busy) { onDone(null); return; }
+            Busy = true;
+            StartCoroutine(RunGrab(pose, endPose, width, height, onDone));
+        }
+
+        private IEnumerator RunGrab(Action pose, Action endPose, int width, int height, Action<Texture2D> onDone)
+        {
+            Texture2D tex = null;
+            try
+            {
+                pose();
+                yield return new WaitForSecondsRealtime(kPoseSeconds);
+                yield return new WaitForEndOfFrame();
+                try { tex = RenderPreview(new Rect(0, 0, 1, 1), width, height); }
+                catch (Exception e) { Mod.log.Error("Preview card grab failed: " + e); }
+            }
+            finally
+            {
+                try { endPose?.Invoke(); } catch (Exception e) { Mod.log.Warn("Restoring the panel failed: " + e.Message); }
+                Busy = false;
+            }
+            onDone(tex);
+        }
+
+        /// <summary>How long the panel gets to redraw and the game's UI to fade out before the screen is rendered.</summary>
+        private const float kPoseSeconds = 0.6f;
 
         private static readonly string[] kExtensions = { ".png", ".jpg", ".jpeg" };
 
@@ -179,10 +213,10 @@ namespace PhotoModeOverlay
 
         /// <summary>
         /// Renders the game camera, which also draws the game's UI (and so our overlays), crops it to the
-        /// format's crop inside the centred 16:9 frame and scales it to fit 1920 × 1080. Rough preview only:
-        /// the clean shot always comes from the game's own picture.
+        /// format's crop inside the centred 16:9 frame and scales it down to fit maxW × maxH. Rough preview and
+        /// preview card only: the clean shot always comes from the game's own picture.
         /// </summary>
-        private static Texture2D RenderPreview(Rect crop)
+        private static Texture2D RenderPreview(Rect crop, int maxW, int maxH)
         {
             var cam = FindGameCamera();
             if (cam == null) throw new InvalidOperationException("Couldn't find the game camera.");
@@ -190,19 +224,34 @@ namespace PhotoModeOverlay
             RectInt f = Frame16x9(sw, sh);
             int cx = f.x + Mathf.RoundToInt(crop.x * f.width), cw = Mathf.Max(1, Mathf.RoundToInt(crop.width * f.width));
             int top = f.y + Mathf.RoundToInt(crop.y * f.height), ch = Mathf.Max(1, Mathf.RoundToInt(crop.height * f.height));
-            float scale = Mathf.Min(1f, Mathf.Min((float)PreviewMaxWidth / cw, (float)PreviewMaxHeight / ch));
+            float scale = Mathf.Min(1f, Mathf.Min((float)maxW / cw, (float)maxH / ch));
             int ow = Mathf.Max(1, Mathf.RoundToInt(cw * scale)), oh = Mathf.Max(1, Mathf.RoundToInt(ch * scale));
 
             var rt = RenderTexture.GetTemporary(sw, sh, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             var small = RenderTexture.GetTemporary(ow, oh, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             var previousTarget = cam.targetTexture;
             var previousActive = RenderTexture.active;
+            var steps = new List<RenderTexture>();
             try
             {
                 cam.targetTexture = rt;
                 cam.Render();
-                // Texture coordinates start at the bottom-left.
-                Graphics.Blit(rt, small, new Vector2((float)cw / sw, (float)ch / sh), new Vector2((float)cx / sw, (float)(sh - top - ch) / sh));
+                // Texture coordinates start at the bottom-left. Shrink in halves first, so a big reduction
+                // (the preview card is about a fifth of the screen) stays smooth instead of skipping pixels.
+                RenderTexture from = rt;
+                var size = new Vector2((float)cw / sw, (float)ch / sh);
+                var offset = new Vector2((float)cx / sw, (float)(sh - top - ch) / sh);
+                int w = cw, hgt = ch;
+                while (w / 2 >= ow && hgt / 2 >= oh && w / 2 > 1 && hgt / 2 > 1)
+                {
+                    w /= 2; hgt /= 2;
+                    var half = RenderTexture.GetTemporary(w, hgt, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                    half.filterMode = FilterMode.Bilinear;
+                    steps.Add(half);
+                    Graphics.Blit(from, half, size, offset);
+                    from = half; size = Vector2.one; offset = Vector2.zero;
+                }
+                Graphics.Blit(from, small, size, offset);
                 RenderTexture.active = small;
                 var tex = new Texture2D(ow, oh, TextureFormat.RGB24, false);
                 tex.ReadPixels(new Rect(0, 0, ow, oh), 0, 0);
@@ -213,6 +262,7 @@ namespace PhotoModeOverlay
             {
                 cam.targetTexture = previousTarget;
                 RenderTexture.active = previousActive;
+                foreach (var t in steps) RenderTexture.ReleaseTemporary(t);
                 RenderTexture.ReleaseTemporary(small);
                 RenderTexture.ReleaseTemporary(rt);
             }

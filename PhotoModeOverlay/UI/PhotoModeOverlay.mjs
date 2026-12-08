@@ -263,6 +263,7 @@ const store = {
     previewPose: false,      // true while the rough preview is rendered: only the overlays show
     roughPreview: true,      // panel switch: also save a rough preview (cropped to the format, overlays drawn)
     onboarded: false,        // the first-run pointer has been dismissed
+    cardOpen: false,         // the YouTube preview card is open (only shows in the YouTube format)
   },
   listeners: new Set(),
   set(patch) {
@@ -303,7 +304,7 @@ function scheduleUiSave() {
       open: s.open, collapsed: s.collapsed, format: s.format, thumbCropX: s.thumbCropX,
       dock: { docked: s.docked, x: s.undockedPos.x, y: s.undockedPos.y },
       overlays: s.overlays, overlaysOn: s.overlaysOn, recentColours: s.recentColours, snap: s.snap,
-      roughPreview: s.roughPreview, onboarded: s.onboarded,
+      roughPreview: s.roughPreview, onboarded: s.onboarded, card: s.cardOpen,
     }));
   }, 400);
 }
@@ -1064,6 +1065,59 @@ function keyFor(server, name) {
 
 const withKey = (tip, key) => (key ? `${tip} (${key})` : tip);
 
+/** Preview card icon: a small video thumbnail with the red duration badge. Drawn with boxes. */
+function CardIcon() {
+  return h("div", { style: { position: "relative", width: "24rem", height: "16rem", border: "2rem solid #FFFFFF", borderRadius: "3rem" } },
+    h("div", { style: { position: "absolute", right: "1rem", bottom: "1rem", width: "8rem", height: "5rem", borderRadius: "1rem", backgroundColor: "#FF0000" } }));
+}
+
+/** YouTube's home feed thumbnail width on a 1920-wide screen (in screen pixels). */
+const CARD_FEED_WIDTH = 360;
+
+/**
+ * The YouTube preview card: the last grab at home feed size, with the red 00:00 badge. Refreshed only when
+ * Refresh is pressed (the mod hides the game's UI and our panel for a moment and grabs the screen).
+ */
+function PreviewCard({ server, style, cardW }) {
+  const k = cardW / CARD_FEED_WIDTH; // YouTube's sizes are for a 360-wide thumbnail
+  const cardH = Math.round((cardW * 9) / 16);
+  const busy = !!server.busy;
+  const px = (n) => Math.max(1, Math.round(n * k)) + "px";
+  const picture = server.cardSrc
+    ? h("img", { src: server.cardSrc, style: { position: "absolute", left: 0, top: 0, width: cardW + "px", height: cardH + "px" } })
+    : h("div", {
+      style: {
+        position: "absolute", left: 0, top: 0, width: cardW + "px", height: cardH + "px", display: "flex", alignItems: "center",
+        justifyContent: "center", padding: "0 16rem", textAlign: "center", color: "rgba(255,255,255,0.75)", fontSize: "12rem",
+      },
+    }, "Press Refresh to see the shot at YouTube's home feed size.");
+  return h("div", {
+    className: cx(cls.panel.panel),
+    "data-pmo-keep": "1",
+    onMouseDown: (e) => e.stopPropagation(),
+    style: { position: "absolute", pointerEvents: "auto", ...style },
+  },
+  // Padding in px, so the card's outer width is known exactly (cardW + 20) and it sits right beside the pill.
+  h("div", { className: cls.panelTheme.content, style: { padding: "8px 10px 10px 10px" } },
+    h("div", { style: { display: "flex", flexDirection: "row", alignItems: "center", width: cardW + "px", marginBottom: "8rem" } },
+      h("div", { style: { color: "#FFFFFF", fontSize: "13rem", fontWeight: "bold", textTransform: "uppercase", whiteSpace: "nowrap" } }, "YouTube preview"),
+      h("div", { style: { flex: "1 1 auto" } }),
+      h(SmallButton, {
+        tip: "Grab the shot again (the screen flickers once)",
+        onClick: busy ? undefined : () => api.trigger(G, "cardRefresh", String(cardW)),
+        style: busy ? { opacity: 0.5 } : null,
+      }, server.cardBusy ? "Refreshing…" : "Refresh")),
+    // The picture, with YouTube's rounded corners and the duration badge at feed size.
+    h("div", { style: { position: "relative", width: cardW + "px", height: cardH + "px", overflow: "hidden", borderRadius: px(8), backgroundColor: "#000000" } },
+      picture,
+      h("div", {
+        style: {
+          position: "absolute", right: px(4), bottom: px(4), padding: `${px(1)} ${px(4)}`, borderRadius: px(4),
+          backgroundColor: TIMESTAMP_RED, color: "#FFFFFF", fontSize: px(12), lineHeight: px(18), fontWeight: "bold",
+        },
+      }, "00:00"))));
+}
+
 /** The bottom row: identical in the open panel and on its own as the pill. */
 function BottomRow({ server, openDown, rowRef, onGripDown, onGripDoubleClick }) {
   const s = useStore();
@@ -1089,13 +1143,19 @@ function BottomRow({ server, openDown, rowRef, onGripDown, onGripDoubleClick }) 
           display: "flex", alignItems: "center", justifyContent: "space-between",
           color: "#FFFFFF", fontSize: "13rem", fontWeight: "bold", textTransform: "uppercase", whiteSpace: "nowrap",
         },
-      }, h("div", null, busy ? "Capturing…" : fmt.label), h(MaskIcon, { src: "Media/Glyphs/ArrowCircular.svg", size: "16rem", opacity: 0.8 }))),
+      }, h("div", null, busy && !server.cardBusy ? "Capturing…" : fmt.label), h(MaskIcon, { src: "Media/Glyphs/ArrowCircular.svg", size: "16rem", opacity: 0.8 }))),
     h(SquareButton, {
       tip: withKey(s.overlaysOn ? "Overlays on: click to hide them" : "Overlays off: click to show them", keyFor(server, "guides")),
       selected: s.overlaysOn,
       style: { marginLeft: "6rem" },
       onClick: () => { store.set({ overlaysOn: !s.overlaysOn }); scheduleUiSave(); },
     }, h(FrameIcon, { size: 22, opacity: s.overlaysOn ? 1 : 0.4 })),
+    s.format === "youtube" ? h(SquareButton, {
+      tip: s.cardOpen ? "Close the YouTube preview card" : "YouTube preview card: see the shot at home feed size",
+      selected: s.cardOpen,
+      style: { marginLeft: "6rem" },
+      onClick: () => { store.set({ cardOpen: !s.cardOpen }); scheduleUiSave(); },
+    }, h(CardIcon, null)) : null,
     h(SquareButton, {
       tip: withKey(s.collapsed ? "Open the panel" : "Shrink to the pill", keyFor(server, "collapse")),
       style: { marginLeft: "6rem" },
@@ -1269,9 +1329,22 @@ function Panel({ server }) {
     },
   })));
 
+  // YouTube preview card: beside the pill (or the open panel), on the side with more room, level with the pill.
+  let card = null;
+  if (s.cardOpen && s.format === "youtube") {
+    const cardW = Math.round((CARD_FEED_WIDTH * win.w) / 1920);
+    const gapX = 10;
+    const outerW = cardW + 20; // the card's own padding
+    const onRight = pill.left + width / 2 < win.w / 2;
+    const left = onRight ? Math.min(win.w - outerW, pill.left + width + gapX) : Math.max(0, pill.left - gapX - outerW);
+    const vertical = openDown ? { top: pill.top + "px" } : { bottom: Math.max(0, win.h - (pill.top + pillH)) + "px" };
+    card = h(PreviewCard, { server, cardW, style: { left: left + "px", ...vertical } });
+  }
+
   return h(React.Fragment, null,
     dockSpot,
     pointer,
+    card,
     h("div", {
       className: cx(cls.panel.panel),
       "data-pmo-keep": "1", // clicks in the panel keep the selected layer selected
@@ -2090,10 +2163,11 @@ function Root() {
     const patch = { uiRestored: true };
     try {
       const u = server.ui ? JSON.parse(server.ui) || {} : {};
-      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, recentColours, snap, roughPreview, onboarded, maxDetail, waitSeconds, ...extra } = u;
+      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, recentColours, snap, roughPreview, onboarded, card, maxDetail, waitSeconds, ...extra } = u;
       patch.uiExtra = extra; // fields this version doesn't use, kept on save (0.x's maxDetail moved to Options)
       if (typeof roughPreview === "boolean") patch.roughPreview = roughPreview;
       if (typeof onboarded === "boolean") patch.onboarded = onboarded;
+      if (typeof card === "boolean") patch.cardOpen = card;
       if (typeof snap === "boolean") patch.snap = snap;
       if (Array.isArray(recentColours)) patch.recentColours = recentColours.filter((c) => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)).slice(0, 8);
       if (typeof open === "boolean") patch.open = open;
