@@ -4,11 +4,38 @@
 	<!--Name of the mod to display to players-->
 	<DisplayName Value="Photo Mode Overlay" />
 	<!--Short description of the mod-->
-	<ShortDescription Value="Plan YouTube thumbnails in photo mode. Place text and images over the scene with guides, then capture a clean shot." />
+	<ShortDescription Value="Frame photo mode shots for PDX Mods thumbnails, previews and YouTube thumbnails, with guides, text and images, then capture a clean shot." />
 	<!--Long description of the mod. Single line or multi line. Supports minimal markdown subset-->
-	<!--LongDescription Value="Video Thumbnail Overlay adds a thumbnail planner to Cities: Skylines II's photo mode, so you can compose a YouTube thumbnail while you set up the shot." /-->
 	<LongDescription>
-Video Thumbnail Overlay adds a thumbnail planner to Cities: Skylines II's photo mode, so you can compose a YouTube thumbnail while you set up the shot.
+Photo Mode Overlay helps you frame photo mode shots for three places: PDX Mods thumbnails, PDX Mods preview images and YouTube thumbnails. Compose with guides and safe margins, see which parts of the picture get covered, place your own text and images, then capture a clean shot through the game's own photo mode.
+
+**Formats**
+- **Thumb 1:1**: the square thumbnail on PDX Mods and in the game's Select Map grid. Drag the square crop left or right. A zone shows the corner the PDX Mods badge covers.
+- **Preview 16:9**: the preview images on a PDX Mods page. For maps, zones show where the game's logo and tips cover the picture on the loading screen.
+- **YouTube 16:9**: a video thumbnail. A zone shows where YouTube puts the video's length, and a small preview card shows the shot at YouTube's home feed size.
+
+**Overlays**
+- Guides: thirds, centre lines, golden ratio or diagonals.
+- Safe margins.
+- Text and images: add text, and your own PNG, JPG or WebP images, right on the screen. Move, resize and rotate them; add outlines and shadows. Each format keeps its own, and you can save them as presets.
+- None of the overlays, nor the panel, ever appear in the saved shot.
+
+**Capture**
+- Uses the game's own Take picture, so your photo mode resolution and supersampling still apply.
+- Saves a clean 16:9 shot and a layout file to your screenshots folder, named after the format, the Name field, the date and the time.
+- Optional extras: a rough preview with your text and images drawn in, a cropped copy of Thumb shots, and maximum detail for the moment of capture.
+
+**Panel and hotkeys**
+- The panel sits on top of the photo mode panel. Shrink it to a small pill, or drag it anywhere on screen.
+- Ctrl+Shift+S capture, Ctrl+Shift+H hide or show the panel, Ctrl+Shift+G overlays on or off, Ctrl+Shift+P open or shrink the panel, Ctrl+Shift+F next format. Change them in Options.
+
+**Options**
+In Options, Photo Mode Overlay: folders, hotkeys, keep the game's own copy of each picture, cropped copy, maximum detail, and Back up and Restore for your presets, images and panel settings.
+
+**Good to know**
+- In the game, text uses a stand-in font. The layout file records the font you picked, so other tools can draw it with the real font.
+- Layout files and presets use the same formats as ModShot, so you can finish a thumbnail there. Photo Mode Overlay works fully on its own.
+- No network access. Files are only written to your screenshots folder, Documents\Photo Mode Overlay and the game's ModsData folder.
 	</LongDescription>
 	<!--Thumbnail-->
 	<Thumbnail Value="Properties/Thumbnail.png" />
@@ -19,7 +46,7 @@ Video Thumbnail Overlay adds a thumbnail planner to Cities: Skylines II's photo 
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="" />
 	<!--Version of the mod-->
-	<ModVersion Value="1.0" />
+	<ModVersion Value="2.0.0" />
 	<!--Recommended version of the base game to use the mod-->
 	<GameVersion Value="1.0.*" />
 	<!--Dependency for the mod, can be set multiple times-->
@@ -27,9 +54,10 @@ Video Thumbnail Overlay adds a thumbnail planner to Cities: Skylines II's photo 
 	<!--Required DLC, can be set multiple times. Supported values are "Landmark Buildings", "San Fransisco Set", "Beach Properties", "Urban Promenades", "Modern Architecture"-->
 	<RequiredDLC Value="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
-	<ChangeLog Value="" />
-	<!--<ChangeLog>
-	</ChangeLog>-->
+	<ChangeLog>
+2.0.0
+- First release on PDX Mods. Formerly Video Thumbnail Overlay (0.3), now redesigned for three formats: Thumb 1:1, Preview 16:9 and YouTube 16:9.
+	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "twitter", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme", "bluesky"-->
 	<ExternalLink Type="" Url="" />
 </Publish>
