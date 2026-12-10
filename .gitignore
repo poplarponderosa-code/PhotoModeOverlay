@@ -3,3 +3,8 @@ obj/
 .vs/
 *.user
 ilpp.pid
+
+# Build and publish archives
+*.zip
+*.7z
+*.rar
