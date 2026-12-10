@@ -29,6 +29,7 @@ namespace PhotoModeOverlay
         private readonly Dictionary<string, string> m_RegisteredHosts = new Dictionary<string, string>(); // host → folder
         private int m_CardRevision; // 0 until the preview card is first refreshed this session
         private bool m_CardBusy;
+        private int m_PublishedScreenW; // Screen.width as last published (re-published when it changes)
         private string m_Message = "";
         private string m_MessageKind = "info";
         private int m_MessageId;
@@ -178,6 +179,9 @@ namespace PhotoModeOverlay
             s["messageKind"] = m_MessageKind;
             s["messageId"] = (double)m_MessageId;
             s["version"] = Storage.AppVersion;
+            // The screen's real width, so the panel can size the preview card in real pixels whatever the UI scale.
+            m_PublishedScreenW = Screen.width;
+            s["screenW"] = (double)m_PublishedScreenW;
             s["hotkeysInGame"] = Mod.Settings != null && Mod.Settings.AreKeysRegistered();
             // The hotkeys as bound in Options, for the pill's tooltips ("" = not bound).
             m_KeysText = KeysText();
@@ -398,7 +402,7 @@ namespace PhotoModeOverlay
         {
             if (CaptureRunner.Instance.Busy) { SetMessage("Wait for the capture to finish, then refresh the card.", "info"); return; }
             if (!int.TryParse(widthText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int width) || width <= 0)
-                width = Mathf.RoundToInt(360f * Screen.width / 1920f);
+                width = 360; // YouTube's home feed size, in real screen pixels
             width = Mathf.Clamp(width, 64, 1280);
             int height = Mathf.Max(1, Mathf.RoundToInt(width * 9f / 16f));
 
@@ -560,7 +564,8 @@ namespace PhotoModeOverlay
             {
                 // A hotkey rebound in Options: update the pill's tooltips.
                 m_NextKeysCheck = UnityEngine.Time.realtimeSinceStartup + 1f;
-                if (KeysText() != m_KeysText) Publish();
+                // Same for a change of resolution (the preview card's size depends on it).
+                if (KeysText() != m_KeysText || Screen.width != m_PublishedScreenW) Publish();
             }
             if (!m_HotkeysActive || Mod.Settings == null) return;
             string fired = Mod.Settings.PollPressed();

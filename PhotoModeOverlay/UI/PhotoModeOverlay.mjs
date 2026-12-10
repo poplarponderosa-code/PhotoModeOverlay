@@ -295,6 +295,7 @@ const store = {
     roughPreview: true,      // panel switch: also save a rough preview (cropped to the format, overlays drawn)
     onboarded: false,        // the first-run pointer has been dismissed
     cardOpen: false,         // the YouTube preview card is open (only shows in the YouTube format)
+    cardPos: null,           // { x, y }: where the card was dragged (top-left, fractions of the screen), or null
   },
   listeners: new Set(),
   set(patch) {
@@ -335,7 +336,7 @@ function scheduleUiSave() {
       open: s.open, collapsed: s.collapsed, format: s.format, thumbCropX: s.thumbCropX,
       dock: { docked: s.docked, x: s.undockedPos.x, y: s.undockedPos.y },
       overlays: s.overlays, overlaysOn: s.overlaysOn, recentColours: s.recentColours, snap: s.snap,
-      roughPreview: s.roughPreview, onboarded: s.onboarded, card: s.cardOpen,
+      roughPreview: s.roughPreview, onboarded: s.onboarded, card: s.cardOpen, cardPos: s.cardPos,
     }));
   }, 400);
 }
@@ -1143,16 +1144,20 @@ function CardIcon() {
     h("div", { style: { position: "absolute", right: "1rem", bottom: "1rem", width: "8rem", height: "5rem", borderRadius: "1rem", backgroundColor: "#FF0000" } }));
 }
 
-/** YouTube's home feed thumbnail width on a 1920-wide screen (in screen pixels). */
+/** YouTube's desktop home feed thumbnail, in real screen pixels, at any resolution. */
 const CARD_FEED_WIDTH = 360;
+const CARD_FEED_HEIGHT = 202;
+/** The badge in the card is YouTube's real, solid one (the main view's zone is see-through on purpose). */
+const CARD_BADGE_RED = "#FF0000";
 
 /**
  * The YouTube preview card: the last grab at home feed size, with the red 00:00 badge. Refreshed only when
  * Refresh is pressed (the mod hides the game's UI and our panel for a moment and grabs the screen).
+ * cardW and cardH are in CSS px, worked out so the picture is 360 × 202 real screen pixels.
+ * onHeaderDown / onHeaderDoubleClick are set while the card can be dragged.
  */
-function PreviewCard({ server, style, cardW }) {
+function PreviewCard({ server, style, cardW, cardH, cardRef, onHeaderDown, onHeaderDoubleClick }) {
   const k = cardW / CARD_FEED_WIDTH; // YouTube's sizes are for a 360-wide thumbnail
-  const cardH = Math.round((cardW * 9) / 16);
   const busy = !!server.busy;
   const px = (n) => Math.max(1, Math.round(n * k)) + "px";
   const picture = server.cardSrc
@@ -1164,19 +1169,24 @@ function PreviewCard({ server, style, cardW }) {
       },
     }, "Press Refresh to see the shot at YouTube's home feed size.");
   return h("div", {
+    ref: cardRef,
     className: cx(cls.panel.panel),
     "data-pmo-keep": "1",
     onMouseDown: (e) => e.stopPropagation(),
     style: { position: "absolute", pointerEvents: "auto", ...style },
   },
-  // Padding in px, so the card's outer width is known exactly (cardW + 20) and it sits right beside the pill.
+  // Padding in px, so the card's outer width is known exactly (cardW + 20).
   h("div", { className: cls.panelTheme.content, style: { padding: "8px 10px 10px 10px" } },
-    h("div", { style: { display: "flex", flexDirection: "row", alignItems: "center", width: cardW + "px", marginBottom: "8rem" } },
+    h("div", {
+      onMouseDown: onHeaderDown, onDoubleClick: onHeaderDoubleClick,
+      style: { display: "flex", flexDirection: "row", alignItems: "center", width: cardW + "px", marginBottom: "8rem", cursor: onHeaderDown ? "move" : "default" },
+    },
       h("div", { style: { color: "#FFFFFF", fontSize: "13rem", fontWeight: "bold", textTransform: "uppercase", whiteSpace: "nowrap" } }, "YouTube preview"),
       h("div", { style: { flex: "1 1 auto" } }),
       h(SmallButton, {
         tip: "Grab the shot again (the screen flickers once)",
-        onClick: busy ? undefined : () => api.trigger(G, "cardRefresh", String(cardW)),
+        // The grab's size in real screen pixels, whatever the UI scale.
+        onClick: busy ? undefined : () => api.trigger(G, "cardRefresh", String(CARD_FEED_WIDTH)),
         style: busy ? { opacity: 0.5 } : null,
       }, server.cardBusy ? "Refreshing…" : "Refresh")),
     // The picture, with YouTube's rounded corners and the duration badge at feed size.
@@ -1185,9 +1195,61 @@ function PreviewCard({ server, style, cardW }) {
       h("div", {
         style: {
           position: "absolute", right: px(4), bottom: px(4), padding: `${px(1)} ${px(4)}`, borderRadius: px(4),
-          backgroundColor: TIMESTAMP_RED, color: "#FFFFFF", fontSize: px(12), lineHeight: px(18), fontWeight: "bold",
+          backgroundColor: CARD_BADGE_RED, color: "#FFFFFF", fontSize: px(12), lineHeight: px(18), fontWeight: "bold",
         },
       }, "00:00"))));
+}
+
+/**
+ * Where the YouTube preview card goes: { left, top, draggable }, all in CSS px.
+ * 1. Outside the saved 16:9 frame, when a strip beside it (wide screens) or above/below it (tall screens)
+ *    fits the card: the side away from PMO's panel first, then the other. Never over anything in `avoid`
+ *    (PMO's panel and pill, the game's panel).
+ * 2. Otherwise (16:9 screens, or no free spot): where it was dragged to (fractions of the screen, clamped
+ *    on screen), or else beside the pill on the side with more room, level with it. Draggable then.
+ */
+function placeCard({ win, outerW, outerH, pill, pillH, width, openDown, topReserve, avoid, cardPos }) {
+  const m = 10;
+  const frame = frameRect(win.w, win.h);
+  const fitY = (y) => Math.round(clamp(y, 0, Math.max(0, win.h - outerH)));
+  const free = (left, top) => !avoid.some((a) => left < a.right && left + outerW > a.left && top < a.bottom && top + outerH > a.top);
+  const panelOnRight = pill.left + width / 2 >= win.w / 2;
+  const levelTop = openDown ? pill.top : pill.top + pillH - outerH; // level with the pill
+
+  if (frame.x > 0) {
+    // Wider than 16:9: the left and right strips.
+    const rightW = win.w - (frame.x + frame.w);
+    const sides = [];
+    if (frame.x >= outerW) sides.push({ side: "left", left: Math.round((frame.x - outerW) / 2) });
+    if (rightW >= outerW) sides.push({ side: "right", left: frame.x + frame.w + Math.round((rightW - outerW) / 2) });
+    const away = panelOnRight ? "left" : "right";
+    sides.sort((a, b) => (a.side === away ? 0 : 1) - (b.side === away ? 0 : 1));
+    for (const sd of sides) {
+      for (const y of [levelTop, win.h - m - outerH, topReserve]) {
+        const top = fitY(y);
+        if (free(sd.left, top)) return { left: sd.left, top, draggable: false };
+      }
+    }
+  } else if (frame.y > 0) {
+    // Taller than 16:9: the top and bottom strips.
+    const bottomH = win.h - (frame.y + frame.h);
+    const tops = [];
+    if (bottomH >= outerH) tops.push(frame.y + frame.h + Math.round((bottomH - outerH) / 2));
+    if (frame.y >= outerH) tops.push(Math.round((frame.y - outerH) / 2));
+    const xs = panelOnRight ? [m, win.w - m - outerW] : [win.w - m - outerW, m];
+    for (const top of tops) for (const left of xs) if (left >= 0 && free(left, top)) return { left, top, draggable: false };
+  }
+
+  if (cardPos) {
+    return {
+      left: Math.round(clamp(cardPos.x * win.w, 0, Math.max(0, win.w - outerW))),
+      top: fitY(cardPos.y * win.h),
+      draggable: true,
+    };
+  }
+  const onRight = pill.left + width / 2 < win.w / 2;
+  const left = onRight ? Math.min(win.w - outerW, pill.left + width + m) : Math.max(0, pill.left - m - outerW);
+  return { left: Math.round(left), top: fitY(levelTop), draggable: true };
 }
 
 /** The bottom row: identical in the open panel and on its own as the pill. */
@@ -1285,6 +1347,19 @@ function Panel({ server }) {
     if (!el) return;
     const ph = Math.round(el.getBoundingClientRect().height);
     if (ph > 0 && Math.abs(ph - pillH) > 1) setPillH(ph);
+  });
+
+  // PMO's panel box and the preview card's height, measured after each render, for placing the card.
+  const panelRef = React.useRef(null);
+  const cardRef = React.useRef(null);
+  const [measured, setMeasured] = React.useState({ panel: null, cardH: 0 });
+  const [cardDrag, setCardDrag] = React.useState(null); // { x, y } fractions while the card is dragged
+  React.useEffect(() => {
+    const p = panelRef.current ? panelRef.current.getBoundingClientRect() : null;
+    const panel = p && p.width > 0 ? { left: Math.round(p.left), top: Math.round(p.top), right: Math.round(p.right), bottom: Math.round(p.bottom) } : null;
+    const cardH = cardRef.current ? Math.round(cardRef.current.getBoundingClientRect().height) : 0;
+    const same = (a, b) => (!a && !b) || (a && b && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom);
+    if (!same(panel, measured.panel) || Math.abs(cardH - measured.cardH) > 1) setMeasured({ panel, cardH });
   });
 
   // Dock spot: on top of the game's panel (same left edge and width, a small gap), measured each frame.
@@ -1401,16 +1476,39 @@ function Panel({ server }) {
     },
   })));
 
-  // YouTube preview card: beside the pill (or the open panel), on the side with more room, level with the pill.
+  // YouTube preview card (see placeCard): outside the saved 16:9 frame when there's room, else beside the
+  // pill, where it can be dragged anywhere.
   let card = null;
   if (s.cardOpen && s.format === "youtube") {
-    const cardW = Math.round((CARD_FEED_WIDTH * win.w) / 1920);
-    const gapX = 10;
+    // Real screen pixels per CSS px (1 unless the UI is scaled), so the picture is 360 × 202 on screen.
+    const ratio = server.screenW > 0 && win.w > 0 ? server.screenW / win.w : 1;
+    const cardW = Math.max(1, Math.round(CARD_FEED_WIDTH / ratio));
+    const cardH = Math.max(1, Math.round(CARD_FEED_HEIGHT / ratio));
     const outerW = cardW + 20; // the card's own padding
-    const onRight = pill.left + width / 2 < win.w / 2;
-    const left = onRight ? Math.min(win.w - outerW, pill.left + width + gapX) : Math.max(0, pill.left - gapX - outerW);
-    const vertical = openDown ? { top: pill.top + "px" } : { bottom: Math.max(0, win.h - (pill.top + pillH)) + "px" };
-    card = h(PreviewCard, { server, cardW, style: { left: left + "px", ...vertical } });
+    const outerH = measured.cardH || cardH + 50;
+    const placed = placeCard({
+      win, outerW, outerH, pill, pillH, width, openDown, topReserve,
+      avoid: [measured.panel, box].filter(Boolean),
+      cardPos: cardDrag || s.cardPos,
+    });
+    const onHeaderDown = placed.draggable ? (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      const start = { left: placed.left, top: placed.top };
+      let moved = false, lastPos = start;
+      startDrag(e, (ev, dx, dy) => {
+        if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+        moved = true;
+        lastPos = { left: clamp(start.left + dx, 0, Math.max(0, win.w - outerW)), top: clamp(start.top + dy, 0, Math.max(0, win.h - outerH)) };
+        setCardDrag({ x: lastPos.left / win.w, y: lastPos.top / win.h });
+      }, () => {
+        if (moved) store.set({ cardPos: { x: round(lastPos.left / window.innerWidth), y: round(lastPos.top / window.innerHeight) } });
+        setCardDrag(null);
+        if (moved) scheduleUiSave();
+      });
+    } : undefined;
+    // Double-click the card's title: back beside the pill.
+    const onHeaderDoubleClick = placed.draggable ? () => { store.set({ cardPos: null }); scheduleUiSave(); } : undefined;
+    card = h(PreviewCard, { server, cardW, cardH, cardRef, onHeaderDown, onHeaderDoubleClick, style: { left: placed.left + "px", top: placed.top + "px" } });
   }
 
   return h(React.Fragment, null,
@@ -1418,6 +1516,7 @@ function Panel({ server }) {
     pointer,
     card,
     h("div", {
+      ref: panelRef,
       className: cx(cls.panel.panel),
       "data-pmo-keep": "1", // clicks in the panel keep the selected layer selected
       onMouseDown: (e) => e.stopPropagation(),
@@ -2253,11 +2352,12 @@ function Root() {
     const patch = { uiRestored: true };
     try {
       const u = server.ui ? JSON.parse(server.ui) || {} : {};
-      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, recentColours, snap, roughPreview, onboarded, card, maxDetail, waitSeconds, ...extra } = u;
+      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, recentColours, snap, roughPreview, onboarded, card, cardPos, maxDetail, waitSeconds, ...extra } = u;
       patch.uiExtra = extra; // fields this version doesn't use, kept on save (0.x's maxDetail moved to Options)
       if (typeof roughPreview === "boolean") patch.roughPreview = roughPreview;
       if (typeof onboarded === "boolean") patch.onboarded = onboarded;
       if (typeof card === "boolean") patch.cardOpen = card;
+      if (cardPos && typeof cardPos.x === "number" && typeof cardPos.y === "number") patch.cardPos = { x: clamp(cardPos.x, 0, 1), y: clamp(cardPos.y, 0, 1) };
       if (typeof snap === "boolean") patch.snap = snap;
       if (Array.isArray(recentColours)) patch.recentColours = recentColours.filter((c) => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)).slice(0, 8);
       if (typeof open === "boolean") patch.open = open;
