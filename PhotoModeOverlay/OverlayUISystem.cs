@@ -485,34 +485,44 @@ namespace PhotoModeOverlay
 
         // ---------- Cursor while the game's UI is hidden ----------
 
-        // The game hides (and may lock) the cursor while its UI is hidden. When PMO's pill is showing
-        // then, keep the cursor usable so the pill can be clicked.
+        // The game hides (and may lock) the cursor while its UI is hidden. Keep it visible then:
+        // always while PMO's pill shows (so it can be clicked), and with the pill hidden too unless
+        // "Hide cursor when all UI is hidden" is on in Options.
+        private string m_CursorRequest = "release";
         private bool m_ForceCursor;
         private bool m_SavedHideCursor;
         private CursorLockMode m_SavedLockMode;
         private bool m_CursorFailed;
 
-        /// <summary>"show": keep the cursor visible; "restore": give back the game's hidden cursor
-        /// (the pill was hidden while the UI is still hidden); "release": stop (the game's UI is back).</summary>
+        /// <summary>"show": the pill shows while the game's UI is hidden; "restore": the pill is hidden
+        /// too; "release": the game's UI is back (or photo mode was left), so stop.</summary>
         private void OnCursor(string mode)
         {
+            m_CursorRequest = mode;
+            UpdateCursor();
+        }
+
+        /// <summary>Runs every frame too, so the option takes effect at once and the cursor stays
+        /// visible if the game hides it again.</summary>
+        private void UpdateCursor()
+        {
+            bool hideWhenAllHidden = Mod.Settings?.HideCursorWhenAllHidden ?? false;
+            bool want = m_CursorRequest == "show" || (m_CursorRequest == "restore" && !hideWhenAllHidden);
             try
             {
                 var input = InputManager.instance;
                 if (input == null) return;
-                if (mode == "show")
+                if (want && !m_ForceCursor)
                 {
-                    if (!m_ForceCursor)
-                    {
-                        m_SavedHideCursor = input.hideCursor;
-                        m_SavedLockMode = input.cursorLockMode;
-                    }
+                    m_SavedHideCursor = input.hideCursor;
+                    m_SavedLockMode = input.cursorLockMode;
                     m_ForceCursor = true;
-                    ApplyCursor();
                 }
-                else
+                else if (!want && m_ForceCursor)
                 {
-                    if (m_ForceCursor && mode == "restore")
+                    // Give back the game's hidden cursor while its UI is still hidden; once the UI is
+                    // back ("release") the game manages the cursor itself.
+                    if (m_CursorRequest == "restore")
                     {
                         input.hideCursor = m_SavedHideCursor;
                         input.cursorLockMode = m_SavedLockMode;
@@ -521,6 +531,7 @@ namespace PhotoModeOverlay
                 }
             }
             catch (Exception e) { Mod.log.Warn("Couldn't change the cursor: " + e.Message); }
+            ApplyCursor();
         }
 
         private void ApplyCursor()
@@ -543,7 +554,7 @@ namespace PhotoModeOverlay
         protected override void OnUpdate()
         {
             base.OnUpdate();
-            ApplyCursor(); // every frame, in case the game hides it again
+            UpdateCursor(); // every frame: the option may change, and the game may hide the cursor again
             if (Storage.ConsumeLocationsChanged()) Refresh(); // folders changed in Options
             if (UnityEngine.Time.realtimeSinceStartup >= m_NextKeysCheck)
             {

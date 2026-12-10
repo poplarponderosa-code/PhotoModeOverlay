@@ -106,6 +106,7 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 - **Draggable** by the grip; see Docking for where it goes and which way it opens.
 - **Fully hidden** with the mod's photo mode button or a hotkey.
 - **Game UI hidden** (photo mode's Hide UI): the overlays and PMO stay; a docked pill drops to the bottom-right corner (see Docking). Only PMO's own switch, its hide hotkey or leaving photo mode removes them. Capture still works from the pill and the hotkey.
+- **Cursor with the game's UI hidden:** the game hides the cursor then; PMO keeps it visible while the pill shows (so it can be clicked), and also when the pill is hidden too, unless Options → "Hide cursor when all UI is hidden" is on (off by default). With that on and the pill hidden, the game's hidden cursor comes back.
 - **Layering:** the overlays (tints, guides, zones, text and images) are drawn under the game's UI, so the game's photo mode panel and the lists its dropdowns open stay on top and usable. PMO's panel, pill, floating toolbar, Images list, YouTube preview card and messages are drawn over the game's UI. With the game's UI hidden, everything of PMO's is drawn outside the game's UI container.
 
 ## Text and images
@@ -166,7 +167,7 @@ Shows the shot as it will look in YouTube's home feed, so you can check the text
 
 - Folders follow `docs/SHARED-FORMATS.md`: `ModsData\Photo Mode Overlay\locations.json` and `Documents\Photo Mode Overlay\` (Presets, Images). They're created on first run if missing. PMO does not move or read the old Video Thumbnail Overlay folders (only one install ever had them, and it has already been moved), even where the shared formats doc still mentions that move.
 - Folders are set on first run (defaults filled in) and can be changed in **Options → Photo Mode Overlay**, where paths are shown with `~` for the user folder.
-- Options also holds the hotkeys, "Keep the game's own copy", "Also save cropped copy" and max detail.
+- Options also holds the hotkeys, "Keep the game's own copy", "Also save cropped copy", max detail and "Hide cursor when all UI is hidden" (Photo mode group).
 - **Back up / Restore** packs Presets, Images and PMO's own settings (`ui_settings.json`, `current_layout.json`; not `locations.json`, whose paths belong to one computer) into one file (see the shared formats doc), saved in the data folder and shown in File Explorer. Restore uses the newest `PMO_Backup_…` file in the data folder (there's no file picker in the game), replaces files with the same names and keeps the rest, then reloads the panel.
 
 ## File safety

@@ -16,8 +16,8 @@ namespace PhotoModeOverlay
     /// The hotkeys only work while the Photo Mode Overlay panel is open in photo mode.
     /// </summary>
     [FileLocation(nameof(PhotoModeOverlay))]
-    [SettingsUIGroupOrder(kFoldersGroup, kCaptureGroup, kBackupGroup, kKeysGroup)]
-    [SettingsUIShowGroupName(kFoldersGroup, kCaptureGroup, kBackupGroup, kKeysGroup)]
+    [SettingsUIGroupOrder(kFoldersGroup, kCaptureGroup, kPhotoModeGroup, kBackupGroup, kKeysGroup)]
+    [SettingsUIShowGroupName(kFoldersGroup, kCaptureGroup, kPhotoModeGroup, kBackupGroup, kKeysGroup)]
     [SettingsUIKeyboardAction(kCapture, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
     [SettingsUIKeyboardAction(kHidePanel, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
     [SettingsUIKeyboardAction(kGuides, ActionType.Button, usages: new string[] { Usages.kDefaultUsage, kUsage })]
@@ -28,6 +28,7 @@ namespace PhotoModeOverlay
         public const string kSection = "Main";
         public const string kFoldersGroup = "Folders";
         public const string kCaptureGroup = "Capture";
+        public const string kPhotoModeGroup = "PhotoMode";
         public const string kBackupGroup = "Backup";
         public const string kKeysGroup = "Hotkeys";
         public const string kUsage = "PhotoModeOverlay";
@@ -122,6 +123,11 @@ namespace PhotoModeOverlay
 
         public bool IsMaxDetailOff() => !MaxDetail;
 
+        // ---------- Photo mode ----------
+
+        [SettingsUISection(kSection, kPhotoModeGroup)]
+        public bool HideCursorWhenAllHidden { get; set; }
+
         // ---------- Back up / Restore ----------
 
         [SettingsUIButton]
@@ -172,6 +178,7 @@ namespace PhotoModeOverlay
             AlsoSaveCroppedCopy = false;
             MaxDetail = false;
             MaxDetailWait = 3;
+            HideCursorWhenAllHidden = false;
         }
 
         /// <summary>Call after the saved settings have loaded.</summary>
@@ -287,6 +294,10 @@ namespace PhotoModeOverlay
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.MaxDetail)), "Like \"Disable LOD models\" in developer mode, for the capture only: before each capture, raise the level of detail so distant buildings and trees use their full models instead of their LOD models, wait for them to load, then put it back afterwards." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.MaxDetailWait)), "Max detail wait (seconds)" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.MaxDetailWait)), "How long to wait after raising the detail, so the detailed models can load." },
+
+                { s.GetOptionGroupLocaleID(OverlaySettings.kPhotoModeGroup), "Photo mode" },
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.HideCursorWhenAllHidden)), "Hide cursor when all UI is hidden" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.HideCursorWhenAllHidden)), "When photo mode's UI and Photo Mode Overlay's pill are both hidden, the cursor stays visible unless this is on. While the pill shows, the cursor always stays visible so it can be clicked." },
 
                 { s.GetOptionGroupLocaleID(OverlaySettings.kBackupGroup), "Back up / Restore" },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.BackUp)), "Back up" },
