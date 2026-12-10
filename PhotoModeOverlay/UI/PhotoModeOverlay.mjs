@@ -1331,6 +1331,55 @@ function dockPill() {
   scheduleUiSave();
 }
 
+/**
+ * The panel's body. It scrolls when it doesn't fit (small screens, large UI scale), and since Gameface
+ * draws no scrollbar of its own, it draws a slim one like the game's panels: only while there is more
+ * to see. Wheel scrolling works anywhere over the body; the thumb can be dragged.
+ */
+function ScrollBody({ children }) {
+  const ref = React.useRef(null);
+  const [m, setM] = React.useState({ top: 0, view: 0, full: 0 });
+  const measure = React.useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const next = { top: el.scrollTop, view: el.clientHeight, full: el.scrollHeight };
+    setM((prev) => (prev.top === next.top && prev.view === next.view && prev.full === next.full ? prev : next));
+  }, []);
+  React.useEffect(() => {
+    // Rows open and close (lists, pickers) and the window resizes, so check a few times a second.
+    const t = setInterval(measure, 250);
+    measure();
+    return () => clearInterval(t);
+  }, [measure]);
+
+  const overflow = m.full - m.view > 1;
+  let bar = null;
+  if (overflow) {
+    const thumbH = Math.max(20, Math.round((m.view * m.view) / m.full));
+    const thumbTop = Math.round(((m.view - thumbH) * m.top) / (m.full - m.view));
+    const onThumbDown = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const el = ref.current;
+      if (!el) return;
+      const startY = e.clientY, startTop = el.scrollTop;
+      const perPx = (m.full - m.view) / Math.max(1, m.view - thumbH);
+      const move = (ev) => { el.scrollTop = startTop + (ev.clientY - startY) * perPx; measure(); };
+      const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", up);
+    };
+    bar = h("div", { style: { position: "absolute", right: "2rem", top: 0, bottom: 0, width: "4rem", borderRadius: "2rem", backgroundColor: "rgba(255,255,255,0.08)", pointerEvents: "none" } },
+      h("div", {
+        onMouseDown: onThumbDown,
+        style: { position: "absolute", left: 0, right: 0, top: thumbTop + "px", height: thumbH + "px", borderRadius: "2rem", backgroundColor: "rgba(255,255,255,0.4)", pointerEvents: "auto" },
+      }));
+  }
+  return h("div", { style: { position: "relative", flex: "0 1 auto", minHeight: 0, display: "flex", flexDirection: "column" } },
+    h("div", { ref, onScroll: measure, style: { flex: "0 1 auto", minHeight: 0, overflowY: "auto", padding: overflow ? "0 14rem 8rem 10rem" : "0 10rem 8rem 10rem" } }, children),
+    bar);
+}
+
 function Panel({ server }) {
   const s = useStore();
   const win = useWindowSize();
@@ -1421,7 +1470,7 @@ function Panel({ server }) {
   const line = "1rem solid #4c5766";
   const row = h("div", { key: "row", style: s.collapsed ? null : openDown ? { borderBottom: line } : { borderTop: line } },
     h(BottomRow, { server, openDown, rowRef, onGripDown, onGripDoubleClick: dockPill }));
-  const body = s.collapsed ? null : h("div", { key: "body", style: { flex: "0 1 auto", minHeight: 0, overflowY: "auto", padding: "0 10rem 8rem 10rem" } },
+  const body = s.collapsed ? null : h(ScrollBody, { key: "body" },
     h(FormatTabs, null),
     h(NameRow, null),
     h(OverlayRows, { server }),

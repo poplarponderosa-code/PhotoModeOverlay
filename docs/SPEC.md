@@ -78,7 +78,7 @@ Full panel, top to bottom:
 7. **Bottom row:** the pill itself (see Pill). Collapsing removes everything above it, so the bottom row's buttons never move.
 
 - **Phase 1 panel** shows only Header, Format, Name and the Overlays rows that exist in Phase 1 (Guides, Margins, Crop tint, Video timestamp, PDX Mods badge, Loading screen), plus the bottom row. Later phases add their rows; nothing is drawn greyed out ahead of time.
-- **Height:** if the panel doesn't fit the space it opens into (small screens, large UI scale, later phases), its body scrolls like the game's panel. It never covers the game's top-right buttons.
+- **Height:** if the panel doesn't fit the space it opens into (small screens, large UI scale, later phases), its body scrolls like the game's panel, with a slim scrollbar at its right edge (only while there is more to see; Gameface draws none itself). The wheel scrolls it and the thumb can be dragged. It never covers the game's top-right buttons.
 - **First run:** panel open, docked, YouTube 16:9 selected, Thirds and Margins on.
 
 ## Docking
