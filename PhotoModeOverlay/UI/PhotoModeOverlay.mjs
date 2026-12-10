@@ -2,7 +2,7 @@
  * Cities: Skylines II UI Module
  *
  * Id: PhotoModeOverlay
- * Version: 2.0.1
+ * Version: 2.0.2
  * Dependencies:
  *
  * Hand-written (no build step). Uses the game's own React and cs2/* modules, and the game's own
@@ -566,37 +566,72 @@ function hiddenUiLayer() {
   return hiddenUiHost;
 }
 
-/** Only ever sets z-index: changing the game's position styles moved its panel to the left. */
-function raise(el) {
-  el.style.zIndex = "1000";
+// The overlays' layer while the game's UI shows: inside the game's UI, just before the branch that holds
+// the game's photo mode panel. Everything the game draws after it (its panel, and the dropdown lists it
+// opens in a portal layer at the end of its main screen) then draws over the overlays, with no z-index
+// on the game's elements. (2.0.0–2.0.1 raised the panel's branch instead, which put it over those lists.)
+// The game's layout containers let clicks through (pointer-events: none), so layers stay clickable.
+let underHost = null;
+let underPlacedFor = null;
+
+function underLayerHost() {
+  if (!underHost) {
+    underHost = document.createElement("div");
+    underHost.id = "pmo-overlays";
+    Object.assign(underHost.style, { position: "absolute", left: "0", top: "0", width: "100%", height: "100%", pointerEvents: "none" });
+  }
+  return underHost;
 }
 
-/**
- * Puts the game's photo mode panel above our overlays so it stays usable and the overlays go under it.
- * The panel sits in a layout wrapper with a transform (its own stacking context), so a z-index on the
- * panel alone stays trapped: raise every element from the panel up to where it meets our layer's branch.
- */
-function raisePhotoPanel() {
+/** Puts the overlays' layer just before the game panel's branch (where it meets our root's branch). */
+function placeUnderLayer() {
   const panel = findPhotoPanel();
-  if (!panel || !rootEl) return;
+  if (!panel || !rootEl) return false;
+  const host = underLayerHost();
+  if (panel === underPlacedFor && host.parentElement) return true;
   const ours = new Set();
   for (let el = rootEl; el; el = el.parentElement) ours.add(el);
-  for (let el = panel; el && el !== document.body && !ours.has(el); el = el.parentElement) raise(el);
+  let branch = panel;
+  while (branch.parentElement && branch.parentElement !== document.body && !ours.has(branch.parentElement)) branch = branch.parentElement;
+  const parent = branch.parentElement;
+  if (!parent || !ours.has(parent)) return false;
+  if (host.parentElement !== parent || host.nextSibling !== branch) parent.insertBefore(host, branch);
+  // Line the layer up with the screen's top-left corner, whatever box it is placed in.
+  host.style.left = "0px";
+  host.style.top = "0px";
+  const r = host.getBoundingClientRect();
+  if (Math.round(r.left) !== 0) host.style.left = -Math.round(r.left) + "px";
+  if (Math.round(r.top) !== 0) host.style.top = -Math.round(r.top) + "px";
+  underPlacedFor = panel;
+  return true;
+}
+
+/** The overlays' layer once it is in place under the game's UI, else null (then they draw in our root). */
+function useUnderLayer() {
+  const [host, setHost] = React.useState(null);
+  React.useEffect(() => {
+    let frame = 0, prev = null;
+    const tick = () => {
+      const now = placeUnderLayer() ? underHost : null;
+      if (now !== prev) { prev = now; setHost(now); }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return host;
 }
 
 /**
  * The game panel's on-screen box, read every frame (never hard-coded: it changes with UI scale).
  * Returns { box, last }: box is null while the panel isn't showing; last is the last box seen.
  */
-let raisedPanel = null;
-
 function useGamePanelBox() {
   const [state, setState] = React.useState({ box: null, last: null });
   React.useEffect(() => {
     let frame = 0, prevKey = "";
     const tick = () => {
       const el = findPhotoPanel();
-      if (el && el !== raisedPanel) { raisedPanel = el; raisePhotoPanel(); }
       let box = null;
       // With the game's UI hidden its panel is still there, but invisible and slid off the bottom:
       // count it as not showing, so the pill stays where the panel's bottom-right corner was.
@@ -2026,9 +2061,23 @@ function Overlays({ server, preview }) {
     frame.x > 0 ? h("div", { style: { ...shade, right: 0, top: 0, bottom: 0, width: frame.x + "px" } }) : null,
     frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, top: 0, height: frame.y + "px" } }) : null,
     frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, bottom: 0, height: frame.y + "px" } }) : null,
-    h("div", { style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px" } }, out),
-    selected ? h(LayerToolbar, { server, layer: selected, win: size, cw: crop.w, ch: crop.h }) : null,
-    preview ? null : h(UndoMessage, null));
+    h("div", { style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px" } }, out));
+}
+
+/**
+ * The selected layer's floating toolbar and the "Text removed · Undo" message. Drawn with our panel,
+ * above the game's UI, while the overlays themselves sit under it.
+ */
+function OverlayControls({ server }) {
+  const s = useStore();
+  const size = useWindowSize();
+  const frame = frameRect(size.w, size.h);
+  const c = cropFor(s.format, s.thumbCropX);
+  const interactive = s.overlaysOn && !!s.overlays.logo_text && !s.panelHidden && !s.hideAll;
+  const selected = interactive ? (s.layers[s.format] || []).find((l) => l.id === s.selectedId) : null;
+  return h("div", { style: { position: "absolute", left: 0, top: 0, width: size.w + "px", height: size.h + "px", pointerEvents: "none" } },
+    selected ? h(LayerToolbar, { server, layer: selected, win: size, cw: frame.w * c.w, ch: frame.h * c.h }) : null,
+    h(UndoMessage, null));
 }
 
 // ---------------------------------------------------------------- hotkeys
@@ -2107,6 +2156,7 @@ function onMouseDownAnywhere(e) {
 function Root() {
   const s = useStore();
   const server = useServerState();
+  const under = useUnderLayer();
 
   React.useEffect(() => { store.set({ rootMounted: true }); }, []);
 
@@ -2200,7 +2250,6 @@ function Root() {
   const active = photoActive && s.open;
   React.useEffect(() => {
     api.trigger(G, "setActive", active ? "1" : "0");
-    if (active) setTimeout(raisePhotoPanel, 0);
   }, [active]);
   React.useEffect(() => {
     if (!!server.hotkeysInGame !== store.s.hotkeysInGame) store.set({ hotkeysInGame: !!server.hotkeysInGame });
@@ -2250,15 +2299,20 @@ function Root() {
     return h("div", { style: { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" } },
       ReactDOM && typeof ReactDOM.createPortal === "function" ? ReactDOM.createPortal(only, hiddenUiLayer()) : only);
   }
-  // Overlays below, our panel and pill above them. With the game's UI hidden, both are drawn outside the
+  // The overlays go under the game's UI (see underLayerHost); our panel, pill, toolbar and messages stay
+  // here, after the game's UI, so they draw over it. No z-index anywhere, so the lists the game's dropdowns
+  // open (drawn last) stay on top of everything. With the game's UI hidden, all of it is drawn outside the
   // game's UI container (which the game makes invisible), so the overlays and the pill stay on screen.
   const full = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, pointerEvents: "none" };
+  const portal = ReactDOM && typeof ReactDOM.createPortal === "function";
+  const outside = uiHidden && portal;
+  const drawing = h(Overlays, { key: "overlays", server });
   const content = [
-    h(Overlays, { key: "overlays", server }),
-    s.panelHidden || s.hideAll ? null : h("div", { key: "panel", style: { ...full, zIndex: 100 } }, h(Panel, { server })),
+    !outside && under && portal ? ReactDOM.createPortal(drawing, under, "overlays") : drawing,
+    h(OverlayControls, { key: "controls", server }),
+    s.panelHidden || s.hideAll ? null : h("div", { key: "panel", style: full }, h(Panel, { server })),
   ];
-  const outside = uiHidden && ReactDOM && typeof ReactDOM.createPortal === "function";
-  return h("div", { ref: (el) => { rootEl = el; if (el) raisedPanel = null; }, style: full },
+  return h("div", { ref: (el) => { rootEl = el; if (el) underPlacedFor = null; }, style: full },
     outside ? ReactDOM.createPortal(h("div", { style: full }, content), hiddenUiLayer()) : content);
 }
 
@@ -2271,7 +2325,7 @@ function PhotoModeButton() {
     return () => {
       clearTimeout(t);
       pmoButtonEl = null;
-      raisedPanel = null;
+      underPlacedFor = null;
       store.set({ inPhotoMode: false });
     };
   }, []);

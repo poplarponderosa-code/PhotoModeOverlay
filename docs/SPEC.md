@@ -106,7 +106,7 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 - **Draggable** by the grip; see Docking for where it goes and which way it opens.
 - **Fully hidden** with the mod's photo mode button or a hotkey.
 - **Game UI hidden** (photo mode's Hide UI): the overlays and PMO stay; a docked pill drops to the bottom-right corner (see Docking). Only PMO's own switch, its hide hotkey or leaving photo mode removes them. Capture still works from the pill and the hotkey.
-- The pill sits on top of the overlays; the game's photo mode panel is kept above the overlays too, so it stays usable.
+- **Layering:** the overlays (tints, guides, zones, text and images) are drawn under the game's UI, so the game's photo mode panel and the lists its dropdowns open stay on top and usable. PMO's panel, pill, floating toolbar, Images list, YouTube preview card and messages are drawn over the game's UI. With the game's UI hidden, everything of PMO's is drawn outside the game's UI container.
 
 ## Text and images
 
@@ -211,7 +211,7 @@ Each phase ends with a build to try in the game before the next starts.
 - **Triggers:** every UI → C# trigger takes a single string (JSON when it needs several values). Multi-argument triggers didn't arrive.
 - **Gameface limits:** dashed borders don't draw (use solid bars); `-webkit-text-stroke` is ignored (draw outlines as a ring of offset copies); listen for keys in the capture phase.
 - **Safe writes:** write `<name>.tmp`, delete the old file, then move. `File.Replace` fails in the game.
-- **Layering:** raise the photo mode panel above the overlay rather than pushing the overlay behind the game UI (that made layers unclickable).
+- **Layering:** never set z-index on the game's elements. 2.0.0–2.0.1 raised the photo mode panel's branch above the overlays, which also put it above the layer the game's dropdowns open their lists in (lists hidden behind the panel, not clickable). Since 2.0.2 the overlays are drawn in a layer of PMO's own inserted just before the game panel's branch, inside the game's main screen (whose layout containers have pointer-events: none, so layers stay clickable). In 0.x, pushing the overlay behind the game UI another way made layers unclickable: test clicking layers after any layering change.
 - **Options page:** keep internal values as fields or methods, not public properties, or they show up as options. Default hotkeys use Ctrl+Shift to avoid clashes.
 
 ## Open questions
