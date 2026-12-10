@@ -224,5 +224,6 @@ Each phase ends with a build to try in the game before the next starts.
 - [x] YouTube preview card: built in PMO (Phase 5), refreshed only on demand, home feed size, no title placeholder (see YouTube preview card).
 - [x] Menu and loading layout: screenshots in; see the Loading screen overlay and the table of where the preview shows.
 - [x] Overlays with the game's UI hidden: possible, and always on (see Pill).
+- [ ] *(Later, not in 2.0.2; needs a shared-format change)* **Also save full-screen copy** (Options, off by default). On screens that aren't 16:9, also save `Shot_<...>_full.png` next to the clean shot: the whole screen at its own resolution, no UI or overlays. The clean shot (always 16:9) and the layout file don't change. Written as `.tmp` then renamed, before the `.json`; with a taken name the number comes first (`Shot_..._2_full.png`). Deleting a shot also deletes its `_full.png`. Before building: agree with ModShot and add `_full.png` to `docs/SHARED-FORMATS.md` (the files table and the grouping suffixes, which today strip only `_preview` and `_crop`), and decide whether ModShot treats it as a hidden companion or as a wider source for re-cropping. Until then ModShot would show it as an ordinary, ungrouped image.
 
 **Shelved:** tagging shots to an "active mod" while shooting.
