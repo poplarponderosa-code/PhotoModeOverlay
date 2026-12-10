@@ -84,7 +84,8 @@ Full panel, top to bottom:
 ## Docking
 
 - **Docked (default):** sits directly on top of the game's photo mode panel, same width and left edge, with a small gap. Opens upward. Follows the game panel.
-- **Game panel hidden:** the docked pill drops to the bottom-right corner, where the game panel's bottom edge was, and still opens upward.
+- **Game panel hidden:** the docked pill drops to the bottom-right corner, right-aligned to the screen edge with the game panel's margin, where its bottom edge was, and still opens upward. On ultrawide screens that's inside the unsaved strip, so it doesn't cover the 16:9 frame (on 16:9 screens it can't avoid it).
+- **Width:** the panel and pill always keep a fixed width: the game panel's width while it shows, otherwise the last width measured (400 px if it was never measured). Never a share of the screen. The last measured width and corner margins are kept when PMO is redrawn for Hide UI and saved in PMO's `ui_settings.json` (`gamePanel`), so they come back after a restart.
 - **Dragged away (undocked):** the pill stays exactly where it was put. The panel opens toward the side with more room: upward in the bottom half of the screen, downward in the top half. When it opens downward the bottom row becomes the top row; its buttons still don't move. The chevron points the way the panel will open, and the opposite way to close it.
 - **Re-dock:** drag the pill near the game panel's top edge and the dock spot lights up; let go to snap. Or double-click the grip.
 - Docked/undocked, the undocked position and open/collapsed are remembered between sessions. Positions are kept as fractions of the screen and clamped on screen, so a resolution change never loses the pill.

@@ -337,6 +337,7 @@ function scheduleUiSave() {
       dock: { docked: s.docked, x: s.undockedPos.x, y: s.undockedPos.y },
       overlays: s.overlays, overlaysOn: s.overlaysOn, recentColours: s.recentColours, snap: s.snap,
       roughPreview: s.roughPreview, onboarded: s.onboarded, card: s.cardOpen, cardPos: s.cardPos,
+      gamePanel: lastGamePanel,
     }));
   }, 400);
 }
@@ -655,11 +656,31 @@ function useUnderLayer() {
 }
 
 /**
+ * The game panel's size and corner as last seen: { width, marginRight, marginBottom } in CSS px, or null.
+ * Kept outside the panel component, because hiding the game's UI redraws PMO in another layer (a fresh
+ * panel component), and saved in ui_settings.json (gamePanel), so a panel that isn't showing (UI hidden,
+ * or after a restart) still gives PMO's panel its width and where to sit. 2.0.0–2.0.1 lost it on Hide UI
+ * and stretched the panel to a fraction of the screen width.
+ */
+let lastGamePanel = null;
+let gamePanelUnsaved = false; // measured before ui_settings.json loaded, so not saved yet
+
+/** Records the game panel's box; saves it when it changed. */
+function rememberGamePanel(box) {
+  const next = { width: box.width, marginRight: Math.max(0, window.innerWidth - box.right), marginBottom: Math.max(0, window.innerHeight - box.bottom) };
+  const old = lastGamePanel;
+  if (old && old.width === next.width && old.marginRight === next.marginRight && old.marginBottom === next.marginBottom) return;
+  lastGamePanel = next;
+  gamePanelUnsaved = !store.s.uiRestored;
+  scheduleUiSave();
+}
+
+/**
  * The game panel's on-screen box, read every frame (never hard-coded: it changes with UI scale).
- * Returns { box, last }: box is null while the panel isn't showing; last is the last box seen.
+ * Returns { box, last }: box is null while the panel isn't showing; last is lastGamePanel.
  */
 function useGamePanelBox() {
-  const [state, setState] = React.useState({ box: null, last: null });
+  const [state, setState] = React.useState({ box: null, last: lastGamePanel });
   React.useEffect(() => {
     let frame = 0, prevKey = "";
     const tick = () => {
@@ -676,7 +697,8 @@ function useGamePanelBox() {
       const key = box ? `${box.left},${box.top},${box.right},${box.bottom}` : "none";
       if (key !== prevKey) {
         prevKey = key;
-        setState((old) => ({ box, last: box || old.last }));
+        if (box) rememberGamePanel(box);
+        setState({ box, last: lastGamePanel });
       }
       frame = requestAnimationFrame(tick);
     };
@@ -1419,9 +1441,11 @@ function Panel({ server }) {
     width = box.width;
     dock = { left: box.left, top: box.top - gap - pillH };
   } else {
-    const l = last || { right: win.w - 10, bottom: win.h - 10, width: Math.round((win.w * 400) / 1920) };
+    // The game panel isn't showing: keep its last width (400 px if never seen; never a share of the
+    // screen) and sit in the bottom-right corner, right-aligned like the game panel was.
+    const l = last || { width: 400, marginRight: 10, marginBottom: 10 };
     width = l.width;
-    dock = { left: l.right - width, top: l.bottom - pillH };
+    dock = { left: win.w - l.marginRight - width, top: win.h - l.marginBottom - pillH };
   }
   const clampPos = (p) => ({ left: Math.round(clamp(p.left, 0, Math.max(0, win.w - width))), top: Math.round(clamp(p.top, 0, Math.max(0, win.h - pillH))) });
   const snap = Math.max(30, Math.round(win.h * 0.05)); // how close to the dock spot counts as "near"
@@ -2401,12 +2425,16 @@ function Root() {
     const patch = { uiRestored: true };
     try {
       const u = server.ui ? JSON.parse(server.ui) || {} : {};
-      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, recentColours, snap, roughPreview, onboarded, card, cardPos, maxDetail, waitSeconds, ...extra } = u;
+      const { format_version, open, collapsed, format, thumbCropX, overlays, overlaysOn, dock, panel, modshotAsked, recentColours, snap, roughPreview, onboarded, card, cardPos, gamePanel, maxDetail, waitSeconds, ...extra } = u;
       patch.uiExtra = extra; // fields this version doesn't use, kept on save (0.x's maxDetail moved to Options)
       if (typeof roughPreview === "boolean") patch.roughPreview = roughPreview;
       if (typeof onboarded === "boolean") patch.onboarded = onboarded;
       if (typeof card === "boolean") patch.cardOpen = card;
       if (cardPos && typeof cardPos.x === "number" && typeof cardPos.y === "number") patch.cardPos = { x: clamp(cardPos.x, 0, 1), y: clamp(cardPos.y, 0, 1) };
+      // The game panel as last seen, unless it has been measured live since.
+      if (!lastGamePanel && gamePanel && [gamePanel.width, gamePanel.marginRight, gamePanel.marginBottom].every((v) => typeof v === "number" && isFinite(v)) && gamePanel.width >= 100) {
+        lastGamePanel = { width: Math.round(gamePanel.width), marginRight: clamp(Math.round(gamePanel.marginRight), 0, 1000), marginBottom: clamp(Math.round(gamePanel.marginBottom), 0, 1000) };
+      }
       if (typeof snap === "boolean") patch.snap = snap;
       if (Array.isArray(recentColours)) patch.recentColours = recentColours.filter((c) => typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c)).slice(0, 8);
       if (typeof open === "boolean") patch.open = open;
@@ -2428,6 +2456,8 @@ function Root() {
       if (typeof overlaysOn === "boolean") patch.overlaysOn = overlaysOn;
     } catch (e) { /* defaults */ }
     store.set(patch);
+    // The game panel was measured before the settings loaded (saves wait for that): save it now.
+    if (gamePanelUnsaved) { gamePanelUnsaved = false; scheduleUiSave(); }
   }, [server.version, server.loadId]);
 
   // Options-menu hotkeys: only active while PMO is on in photo mode.
