@@ -57,11 +57,13 @@ In Options, Photo Mode Overlay: folders, hotkeys, keep the game's own copy of ea
 	<RequiredDLC Value="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-2.0.1
-- Saving a preset under a name another format already uses is now refused instead of replacing it.
-- Deleting a preset now works for presets whose file name differs from their name.
-- Restore picks the backup you copied in most recently.
-- Small fixes: clearer messages, Windows device names (CON, NUL…) as preset names, newer backups and settings left alone.
+2.0.2
+- The dropdowns in the game's photo mode panel open on top again, instead of behind the panel.
+- Ultrawide and other non-16:9 screens: Crop tint now shades everything that isn't saved as one area, including the strips outside the 16:9 frame, and follows its slider (0–90%). Off, at 0% or with the overlays off, nothing is shaded. Preview and YouTube get a Crop tint row on these screens.
+- YouTube preview card: always YouTube's home feed size (360 × 202 pixels) at any resolution, placed outside the 16:9 frame when there's room. On 16:9 screens it can be dragged and stays where you put it. Its 00:00 badge is solid red, as on YouTube.
+- The panel keeps its width when the game's UI is hidden, instead of stretching over the shot.
+- The cursor stays visible when the game's UI and the pill are both hidden. To hide it, turn on "Hide cursor when all UI is hidden" in Options.
+- The panel shows a scrollbar when it doesn't fit the screen.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "twitter", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme", "bluesky"-->
 	<ExternalLink Type="" Url="" />
