@@ -104,7 +104,8 @@ const DEFAULT_OVERLAYS = {
 const OVERLAY_ROWS = [
   { key: "guidesOn", label: "Guides", formats: ["thumb", "preview", "youtube"] },
   { key: "margins", label: "Margins", formats: ["thumb", "preview", "youtube"] },
-  { key: "crop_tint", label: "Crop tint", formats: ["thumb"] },
+  // Thumb always; Preview and YouTube only on screens that aren't 16:9 (see cropTintApplies).
+  { key: "crop_tint", label: "Crop tint", formats: ["thumb", "preview", "youtube"] },
   { key: "timestamp_zone", label: "Video timestamp", formats: ["youtube"] },
   { key: "pdx_badge", label: "PDX Mods badge", formats: ["thumb"] },
   { key: "loading_screen", label: "Loading screen", formats: ["preview"] },
@@ -136,13 +137,43 @@ function overlaysFor(format, o) {
   return out;
 }
 
-/** Same centred 16:9 frame the C# side crops to. */
+/** Rounds like Unity's Mathf.RoundToInt (halves go to the even number), so edges match the C# side. */
+function roundToInt(v) {
+  const f = Math.floor(v);
+  if (Math.abs(v - f - 0.5) < 1e-6) return f % 2 === 0 ? f : f + 1;
+  return Math.round(v);
+}
+
+/** Same centred 16:9 frame the C# side crops to (Capture.Frame16x9). */
 function frameRect(W, H) {
   let w = W, hh = H;
-  if (W * 9 > H * 16) w = Math.round((H * 16) / 9);
-  else if (W * 9 < H * 16) hh = Math.round((W * 9) / 16);
+  if (W * 9 > H * 16) w = roundToInt((H * 16) / 9);
+  else if (W * 9 < H * 16) hh = roundToInt((W * 9) / 16);
   return { x: Math.floor((W - w) / 2), y: Math.floor((H - hh) / 2), w, h: hh };
 }
+
+/** True when the screen is 16:9, so the clean shot keeps all of it. */
+function is16x9(W, H) {
+  const f = frameRect(W, H);
+  return f.x === 0 && f.y === 0;
+}
+
+/**
+ * The part of the screen that is saved, in whole screen pixels: the format's crop inside the 16:9
+ * frame, rounded exactly as the C# side crops (Capture.RenderPreview and the cropped copy).
+ */
+function savedRect(frame, c) {
+  return {
+    x: frame.x + roundToInt(c.x * frame.w), y: frame.y + roundToInt(c.y * frame.h),
+    w: Math.max(1, roundToInt(c.w * frame.w)), h: Math.max(1, roundToInt(c.h * frame.h)),
+  };
+}
+
+/** Crop tint's strongest setting: the scene always stays faintly visible under it. */
+const CROP_TINT_MAX = 0.9;
+
+/** The Crop tint row applies to Thumb (its square crop) and, on screens that aren't 16:9, to every format. */
+const cropTintApplies = (format, W, H) => format === "thumb" || !is16x9(W, H);
 
 // ---------------------------------------------------------------- text and image layers
 
@@ -777,15 +808,15 @@ function DropdownList({ items, value, onPick }) {
   }, it.label)));
 }
 
-function OpacitySlider({ value, onChange }) {
-  const pct = Math.round(value * 100);
+function OpacitySlider({ value, onChange, max = 100 }) {
+  const pct = clamp(Math.round(value * 100), 0, max);
   const label = h("div", { style: { width: "38rem", textAlign: "right", fontSize: "12rem", opacity: 0.8 } }, pct + "%");
-  const step = (d) => onChange(clamp(pct + d, 0, 100) / 100);
+  const step = (d) => onChange(clamp(pct + d, 0, max) / 100);
   const plain = h("div", { style: { display: "flex", alignItems: "center" } },
     h("button", { onClick: () => step(-10), style: { width: "22rem", height: "22rem" } }, "−"),
     h("button", { onClick: () => step(10), style: { width: "22rem", height: "22rem", marginLeft: "4rem" } }, "+"));
   const slider = GameSlider
-    ? h(Safe, { fallback: plain }, h(GameSlider, { value: pct, start: 0, end: 100, onChange: (v) => onChange(clamp(Math.round(v), 0, 100) / 100), style: { width: "110rem" } }))
+    ? h(Safe, { fallback: plain }, h(GameSlider, { value: pct, start: 0, end: max, onChange: (v) => onChange(clamp(Math.round(v), 0, max) / 100), style: { width: "110rem" } }))
     : plain;
   return h("div", { style: { display: "flex", alignItems: "center" } }, slider, label);
 }
@@ -1002,7 +1033,8 @@ function OverlayRows({ server }) {
   const [imagesOpen, setImagesOpen] = React.useState(false);
   const guide = GUIDE_TYPES.find((g) => g.value === o.guides) || GUIDE_TYPES[0];
   const flip = (key) => () => setOverlay(key, !o[key]);
-  const rows = OVERLAY_ROWS.filter((r) => r.formats.includes(s.format));
+  const win = useWindowSize();
+  const rows = OVERLAY_ROWS.filter((r) => r.formats.includes(s.format) && (r.key !== "crop_tint" || cropTintApplies(s.format, win.w, win.h)));
   return h(React.Fragment, null,
     h(Row, { label: "Overlays", group: true }),
     rows.map((r) => {
@@ -1027,7 +1059,7 @@ function OverlayRows({ server }) {
           h(Tip, { tip: "Dragged text and images snap to the crop's edges, centre and margins. Hold Shift to drag freely." },
             h("div", null, h(Row, { label: "Snap to edges and centre", checked: s.snap, onToggle: () => { store.set({ snap: !s.snap }); scheduleUiSave(); } }))));
       }
-      else if (r.key === "crop_tint") control = h(OpacitySlider, { value: o.crop_tint_opacity, onChange: (v) => setOverlay("crop_tint_opacity", v) });
+      else if (r.key === "crop_tint") control = h(OpacitySlider, { value: o.crop_tint_opacity, max: CROP_TINT_MAX * 100, onChange: (v) => setOverlay("crop_tint_opacity", v) });
       else if (r.key === "timestamp_zone") control = h(TinyTimestamp, null);
       return h(Row, { key: r.key, label: r.label, checked: !!o[r.key], onToggle: flip(r.key) }, control);
     }));
@@ -2039,11 +2071,19 @@ function Overlays({ server, preview }) {
   }
 
   if (s.overlaysOn) {
-    // Crop tint: grey outside the 1:1 crop (only when the crop differs from the frame's shape).
-    if (s.format === "thumb" && o.crop_tint && crop.w < frame.w - 1) {
-      const tint = { backgroundColor: `rgba(${CROP_TINT},${o.crop_tint_opacity})` };
-      if (crop.x > 0) out.push(box("tl", 0, 0, crop.x, frame.h, tint));
-      if (crop.x + crop.w < frame.w) out.push(box("tr", crop.x + crop.w, 0, frame.w - crop.x - crop.w, frame.h, tint));
+    // Crop tint: one grey area over everything that isn't saved, the strips outside the 16:9 frame
+    // (screens that aren't 16:9) and the bands outside Thumb's square alike. Edges in whole screen
+    // pixels, rounded as the capture crops, so the shading lines up with the saved image.
+    const alpha = clamp(o.crop_tint_opacity, 0, CROP_TINT_MAX);
+    if (o.crop_tint && alpha > 0 && cropTintApplies(s.format, size.w, size.h)) {
+      const tint = { backgroundColor: `rgba(${CROP_TINT},${alpha})` };
+      const r = savedRect(frame, c);
+      // Drawn inside the frame's box (which doesn't clip), so offset by the frame's corner.
+      const at = (key, x0, y0, x1, y1) => { if (x1 > x0 && y1 > y0) out.push(box(key, x0 - frame.x, y0 - frame.y, x1 - x0, y1 - y0, tint)); };
+      at("tl", 0, 0, r.x, size.h);
+      at("tr", r.x + r.w, 0, size.w, size.h);
+      at("tt", r.x, 0, r.x + r.w, r.y);
+      at("tb", r.x, r.y + r.h, r.x + r.w, size.h);
     }
     out.push(h("div", {
       key: "crop",
@@ -2054,13 +2094,8 @@ function Overlays({ server, preview }) {
     if (s.format === "thumb" && !preview) out.push(h(CropHandle, { key: "handle", frame, crop }));
   }
 
-  // Outside the 16:9 frame (screens that aren't 16:9): dimmed, since the clean shot leaves it out.
-  const shade = { position: "absolute", backgroundColor: "rgba(0,0,0,0.55)" };
+  // The strips outside the 16:9 frame are shaded only by the crop tint above (nothing when it's off).
   return h("div", { style: { position: "absolute", left: 0, top: 0, width: size.w + "px", height: size.h + "px", pointerEvents: "none", overflow: "hidden" } },
-    frame.x > 0 ? h("div", { style: { ...shade, left: 0, top: 0, bottom: 0, width: frame.x + "px" } }) : null,
-    frame.x > 0 ? h("div", { style: { ...shade, right: 0, top: 0, bottom: 0, width: frame.x + "px" } }) : null,
-    frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, top: 0, height: frame.y + "px" } }) : null,
-    frame.y > 0 ? h("div", { style: { ...shade, left: 0, right: 0, bottom: 0, height: frame.y + "px" } }) : null,
     h("div", { style: { position: "absolute", left: frame.x + "px", top: frame.y + "px", width: frame.w + "px", height: frame.h + "px" } }, out));
 }
 
@@ -2237,7 +2272,7 @@ function Root() {
         const o = { ...DEFAULT_OVERLAYS };
         for (const k of Object.keys(DEFAULT_OVERLAYS)) if (typeof overlays[k] === typeof DEFAULT_OVERLAYS[k]) o[k] = overlays[k];
         if (!GUIDE_TYPES.some((g) => g.value === o.guides)) o.guides = "thirds";
-        o.crop_tint_opacity = clamp(o.crop_tint_opacity, 0, 1);
+        o.crop_tint_opacity = clamp(o.crop_tint_opacity, 0, CROP_TINT_MAX);
         o.margin_pct = clamp(o.margin_pct, 0, 25);
         patch.overlays = o;
       }
