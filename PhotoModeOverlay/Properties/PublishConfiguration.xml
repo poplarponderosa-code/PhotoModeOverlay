@@ -35,7 +35,7 @@ In Options, Photo Mode Overlay: folders, hotkeys, keep the game's own copy of ea
 
 **Good to know**
 - In the game, text uses a stand-in font. The layout file records the font you picked, so ModShot can draw it with the real font.
-- Layout files and presets use the same formats as ModShot, so you can finish a thumbnail there. The first time the panel opens, it asks whether you use ModShot; layout files are only saved if you do. Photo Mode Overlay works fully on its own.
+- Layout files and presets use the same formats as ModShot, a free desktop app for finishing thumbnails, so you can finish a thumbnail there (download: https://github.com/poplarponderosa-code/ModShot/releases/latest). The first time the panel opens, it asks whether you use ModShot; layout files are only saved if you do. Photo Mode Overlay works fully on its own.
 - No network access. Files are only written to your screenshots folder, Documents\Photo Mode Overlay and the game's ModsData folder.
 	</LongDescription>
 	<!--Thumbnail-->
