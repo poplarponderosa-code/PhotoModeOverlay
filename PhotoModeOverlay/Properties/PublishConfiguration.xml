@@ -18,23 +18,24 @@ Photo Mode Overlay helps you frame photo mode shots for three places: PDX Mods t
 - Guides: thirds, centre lines, golden ratio or diagonals.
 - Safe margins.
 - Text and images: add text, and your own PNG, JPG or WebP images, right on the screen. Move, resize and rotate them; add outlines and shadows. Each format keeps its own, and you can save them as presets.
+- Reference image (YouTube, with ModShot): line up the next shot of a split thumbnail through the open slot, over a picture of the slots already filled.
 - None of the overlays, nor the panel, ever appear in the saved shot.
 
 **Capture**
 - Uses the game's own Take picture, so your photo mode resolution and supersampling still apply.
-- Saves a clean 16:9 shot and a layout file to your screenshots folder, named after the format, the Name field, the date and the time.
-- Optional extras: a rough preview with your text and images drawn in, a cropped copy of Thumb shots, and maximum detail for the moment of capture.
+- Saves a clean 16:9 shot to your screenshots folder, named after the format, the Name field, the date and the time.
+- Optional extras: a rough preview with your text and images drawn in, a cropped copy of Thumb shots, a layout file for ModShot, and maximum detail for the moment of capture.
 
 **Panel and hotkeys**
 - The panel sits on top of the photo mode panel. Shrink it to a small pill, or drag it anywhere on screen.
 - Ctrl+Shift+S capture, Ctrl+Shift+H hide or show the panel, Ctrl+Shift+G overlays on or off, Ctrl+Shift+P open or shrink the panel, Ctrl+Shift+F next format. Change them in Options.
 
 **Options**
-In Options, Photo Mode Overlay: folders, hotkeys, keep the game's own copy of each picture, cropped copy, maximum detail, and Back up and Restore for your presets, images and panel settings.
+In Options, Photo Mode Overlay: folders, hotkeys, keep the game's own copy of each picture, cropped copy, layout files for ModShot, maximum detail, and Back up and Restore for your presets, images and panel settings.
 
 **Good to know**
-- In the game, text uses a stand-in font. The layout file records the font you picked, so other tools can draw it with the real font.
-- Layout files and presets use the same formats as ModShot, so you can finish a thumbnail there. Photo Mode Overlay works fully on its own.
+- In the game, text uses a stand-in font. The layout file records the font you picked, so ModShot can draw it with the real font.
+- Layout files and presets use the same formats as ModShot, so you can finish a thumbnail there. The first time the panel opens, it asks whether you use ModShot; layout files are only saved if you do. Photo Mode Overlay works fully on its own.
 - No network access. Files are only written to your screenshots folder, Documents\Photo Mode Overlay and the game's ModsData folder.
 	</LongDescription>
 	<!--Thumbnail-->
@@ -48,7 +49,7 @@ In Options, Photo Mode Overlay: folders, hotkeys, keep the game's own copy of ea
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="" />
 	<!--Version of the mod-->
-	<ModVersion Value="2.0.2" />
+	<ModVersion Value="2.1.0" />
 	<!--Recommended version of the base game to use the mod-->
 	<GameVersion Value="1.7.*" />
 	<!--Dependency for the mod, can be set multiple times-->
@@ -57,13 +58,10 @@ In Options, Photo Mode Overlay: folders, hotkeys, keep the game's own copy of ea
 	<RequiredDLC Value="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-2.0.2
-- The dropdowns in the game's photo mode panel open on top again, instead of behind the panel.
-- Ultrawide and other non-16:9 screens: Crop tint now shades everything that isn't saved as one area, including the strips outside the 16:9 frame, and follows its slider (0–90%). Off, at 0% or with the overlays off, nothing is shaded. Preview and YouTube get a Crop tint row on these screens.
-- YouTube preview card: always YouTube's home feed size (360 × 202 pixels) at any resolution, placed outside the 16:9 frame when there's room. On 16:9 screens it can be dragged and stays where you put it. Its 00:00 badge is solid red, as on YouTube.
-- The panel keeps its width when the game's UI is hidden, instead of stretching over the shot.
-- The cursor stays visible when the game's UI and the pill are both hidden. To hide it, turn on "Hide cursor when all UI is hidden" in Options.
-- The panel shows a scrollbar when it doesn't fit the screen.
+2.1.0
+- New Reference image row (YouTube format) for split thumbnails made in ModShot. ModShot writes a picture of the slots filled so far, and the game shows it over the frame so you can line up the next shot through the open slot. A new picture appears without leaving the game. It has its own opacity slider, starts off each session, and never appears in any saved picture.
+- Layout files (.json) are now optional: "Save layout files (for ModShot)" in Options, off by default. They're only needed to finish shots in ModShot.
+- The first time the panel opens, it asks "Do you use ModShot?". Yes turns layout files on. Players updating from 2.0.2 are asked once too.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "twitter", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme", "bluesky"-->
 	<ExternalLink Type="" Url="" />

@@ -6,9 +6,10 @@ C# (.NET Framework 4.8, the official CS2 modding toolchain) plus a hand-written
 UI module (`.mjs`, the game's React and `cs2/*` modules, no UI build step).
 The project, assembly, namespace and UI module (`PhotoModeOverlay.mjs`) are all
 named `PhotoModeOverlay`.
-Git: `main` holds the released 2.0.0 (unlisted on PDX Mods, ModId 171230 in
-`Properties/PublishConfiguration.xml`). New work happens on `v2`; merge it into
-`main` only when the user asks. There is no remote.
+Git: `main` holds the latest release on PDX Mods, each tagged `v<version>`
+(ModId 171230 in `Properties/PublishConfiguration.xml`). New work happens on
+`v2`; merge it into `main` and tag it only when the user asks. There is no
+remote; keep the repo private.
 
 ## Releasing an update
 
