@@ -167,7 +167,7 @@ Shows the shot as it will look in YouTube's home feed, so you can check the text
 
 ## Folders and settings
 
-- Folders follow `docs/SHARED-FORMATS.md`: `ModsData\Photo Mode Overlay\locations.json` and `Documents\Photo Mode Overlay\` (Presets, Images). They're created on first run if missing. PMO does not move or read the old Video Thumbnail Overlay folders (only one install ever had them, and it has already been moved), even where the shared formats doc still mentions that move.
+- Folders follow `docs/SHARED-FORMATS.md`: `ModsData\Photo Mode Overlay\locations.json` and `Documents\Photo Mode Overlay\` (Presets, Images). They're created on first run if missing. PMO does not move or read the old Video Thumbnail Overlay folders (only one install ever had them, and it has already been moved).
 - Folders are set on first run (defaults filled in) and can be changed in **Options → Photo Mode Overlay**, where paths are shown with `~` for the user folder.
 - Options also holds the hotkeys, "Keep the game's own copy", "Also save cropped copy", "Save layout files (for ModShot)", max detail and "Hide cursor when all UI is hidden" (Photo mode group).
 - **Back up / Restore** packs Presets, Images and PMO's own settings (`ui_settings.json`, `current_layout.json`; not `locations.json`, whose paths belong to one computer) into one file (see the shared formats doc), saved in the data folder and shown in File Explorer. Restore uses the newest `PMO_Backup_…` file in the data folder (there's no file picker in the game), replaces files with the same names and keeps the rest, then reloads the panel.
