@@ -1522,8 +1522,15 @@ function Panel({ server }) {
     },
   }) : null;
 
-  // First run: one pointer at the collapse button. Shown until Got it.
-  const pointer = s.onboarded || drag ? null : h("div", {
+  // First run: "Do you use ModShot?" until answered (kept in Options), then one pointer at the
+  // collapse button until Got it.
+  const askModShot = !!server.askModShot;
+  const pointerButton = (label, onClick) => h("button", {
+    key: label,
+    onClick,
+    style: { padding: "4rem 12rem", marginLeft: "8rem", borderRadius: "3rem", backgroundColor: "#1E8BE0", color: "#FFFFFF", fontWeight: "bold", fontSize: "13rem", border: "none" },
+  }, label);
+  const pointer = (s.onboarded && !askModShot) || drag ? null : h("div", {
     style: {
       position: "absolute", right: Math.max(0, win.w - (pill.left + width)) + "px", width: "250rem", pointerEvents: "auto",
       ...(openDown ? { top: pill.top + pillH + 10 + "px" } : { bottom: win.h - pill.top + 10 + "px" }),
@@ -1535,14 +1542,19 @@ function Panel({ server }) {
       fontSize: "14rem", lineHeight: "19rem",
     },
   },
-  "This is your overlay panel. Shrink it to a pill here.",
+  askModShot ? h("div", { style: { fontWeight: "bold", marginBottom: "4rem" } }, "Do you use ModShot?") : null,
+  askModShot
+    ? h("div", null, "Yes saves a layout file (.json) with each shot, so you can finish it in the ModShot app. You can change this in Options.")
+    : "This is your overlay panel. Shrink it to a pill here.",
   h("div", { style: { display: "flex", justifyContent: "flex-end", marginTop: "8rem" } },
-    h("button", {
-      onClick: () => { store.set({ onboarded: true }); scheduleUiSave(); },
-      style: { padding: "4rem 12rem", borderRadius: "3rem", backgroundColor: "#1E8BE0", color: "#FFFFFF", fontWeight: "bold", fontSize: "13rem", border: "none" },
-    }, "Got it")),
+    askModShot
+      ? [
+        pointerButton("No", () => api.trigger(G, "modshotAnswer", "no")),
+        pointerButton("Yes", () => api.trigger(G, "modshotAnswer", "yes")),
+      ]
+      : pointerButton("Got it", () => { store.set({ onboarded: true }); scheduleUiSave(); })),
   // The point, at the collapse button (the last one in the row).
-  h("div", {
+  askModShot ? null : h("div", {
     style: {
       position: "absolute", right: "18rem", width: "14rem", height: "14rem", backgroundColor: "#FFF3C4", transform: "rotate(45deg)",
       ...(openDown ? { top: "-7rem" } : { bottom: "-7rem" }),

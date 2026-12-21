@@ -144,7 +144,8 @@ The pill is the panel's bottom row on its own: identical in both states, same wi
 All capture output follows `docs/SHARED-FORMATS.md` (format version 2). In short:
 
 - Saves to the screenshots folder in `locations.json` (by default the game's Screenshots folder).
-- **Always** saves the full clean 16:9 frame and a layout file of the same name (format, crop, overlay settings, layers, name).
+- **Always** saves the full clean 16:9 frame.
+- **Layout file** (Options → "Save layout files (for ModShot)", off by default): a `.json` of the same name (format, crop, overlay settings, layers, name). Only useful with ModShot, so it's off unless the player says they use it (see Onboarding).
 - **Rough preview** (optional, on by default): cropped to the format, overlays drawn in (but not guides, margins or the YouTube timestamp).
 - **Cropped copy** (Settings, off by default): a clean image cropped to the format, for people not using ModShot. Only written for Thumb; Preview and YouTube clean shots are already the whole frame.
 - **Names:** `Shot_<Format>_<Name>_<YYYY-MM-DD>_<HHMMSS>`, e.g. `Shot_Thumb_Riverbend_2026-12-03_143205.png`; the name part is dropped when the Name field is blank.
@@ -168,7 +169,7 @@ Shows the shot as it will look in YouTube's home feed, so you can check the text
 
 - Folders follow `docs/SHARED-FORMATS.md`: `ModsData\Photo Mode Overlay\locations.json` and `Documents\Photo Mode Overlay\` (Presets, Images). They're created on first run if missing. PMO does not move or read the old Video Thumbnail Overlay folders (only one install ever had them, and it has already been moved), even where the shared formats doc still mentions that move.
 - Folders are set on first run (defaults filled in) and can be changed in **Options → Photo Mode Overlay**, where paths are shown with `~` for the user folder.
-- Options also holds the hotkeys, "Keep the game's own copy", "Also save cropped copy", max detail and "Hide cursor when all UI is hidden" (Photo mode group).
+- Options also holds the hotkeys, "Keep the game's own copy", "Also save cropped copy", "Save layout files (for ModShot)", max detail and "Hide cursor when all UI is hidden" (Photo mode group).
 - **Back up / Restore** packs Presets, Images and PMO's own settings (`ui_settings.json`, `current_layout.json`; not `locations.json`, whose paths belong to one computer) into one file (see the shared formats doc), saved in the data folder and shown in File Explorer. Restore uses the newest `PMO_Backup_…` file in the data folder (there's no file picker in the game), replaces files with the same names and keeps the rest, then reloads the panel.
 
 ## File safety
@@ -185,7 +186,8 @@ PMO has no network code and never sends anything off the PC. These rules keep it
 
 ## Onboarding
 
-- One pointer the first time photo mode opens: "This is your overlay panel. Shrink it to a pill here." with a Got it button.
+- **"Do you use ModShot?"** (Yes / No), asked once, the first time the panel shows in photo mode (also after updating from 2.0.2 or earlier). Yes turns on "Save layout files (for ModShot)"; No leaves it off. Until it's answered, no layout files are saved. Not asked if the option is already on.
+- Then one pointer the first time photo mode opens: "This is your overlay panel. Shrink it to a pill here." with a Got it button.
 
 ## Visual style
 

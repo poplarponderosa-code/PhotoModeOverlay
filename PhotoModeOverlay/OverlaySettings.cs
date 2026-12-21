@@ -113,6 +113,24 @@ namespace PhotoModeOverlay
         [SettingsUISection(kSection, kCaptureGroup)]
         public bool AlsoSaveCroppedCopy { get; set; }
 
+        /// <summary>Off by default: the .json layout file is only useful to people who also use ModShot.</summary>
+        [SettingsUISection(kSection, kCaptureGroup)]
+        public bool SaveLayoutFiles { get; set; }
+
+        /// <summary>The panel's "Do you use ModShot?" has been answered. Saved, but not shown as an option.</summary>
+        [SettingsUIHidden]
+        public bool ModShotAnswered { get; set; }
+
+        /// <summary>Ask once, unless layout files were already turned on here in Options.</summary>
+        public bool ShouldAskModShot() => !ModShotAnswered && !SaveLayoutFiles;
+
+        public void AnswerModShot(bool usesModShot)
+        {
+            SaveLayoutFiles = usesModShot;
+            ModShotAnswered = true;
+            ApplyAndSave();
+        }
+
         [SettingsUISection(kSection, kCaptureGroup)]
         public bool MaxDetail { get; set; }
 
@@ -176,6 +194,8 @@ namespace PhotoModeOverlay
         {
             KeepGameCopy = false;
             AlsoSaveCroppedCopy = false;
+            SaveLayoutFiles = false;
+            ModShotAnswered = false;
             MaxDetail = false;
             MaxDetailWait = 3;
             HideCursorWhenAllHidden = false;
@@ -290,6 +310,8 @@ namespace PhotoModeOverlay
 
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.AlsoSaveCroppedCopy)), "Also save cropped copy" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.AlsoSaveCroppedCopy)), "For Thumb shots, also save the clean picture cropped to the square (…_crop.png), for use without ModShot. Preview and YouTube shots are already the whole frame." },
+                { s.GetOptionLabelLocaleID(nameof(OverlaySettings.SaveLayoutFiles)), "Save layout files (for ModShot)" },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.SaveLayoutFiles)), "Save a layout file (.json) next to each shot, with its crop, text and images, so you can finish it in ModShot. Leave this off if you don't use ModShot." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.MaxDetail)), "Max detail" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.MaxDetail)), "Like \"Disable LOD models\" in developer mode, for the capture only: before each capture, raise the level of detail so distant buildings and trees use their full models instead of their LOD models, wait for them to load, then put it back afterwards." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.MaxDetailWait)), "Max detail wait (seconds)" },
@@ -308,7 +330,7 @@ namespace PhotoModeOverlay
 
                 { s.GetOptionGroupLocaleID(OverlaySettings.kKeysGroup), "Hotkeys (work in photo mode while Photo Mode Overlay is on)" },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.CaptureBinding)), "Capture" },
-                { s.GetOptionDescLocaleID(nameof(OverlaySettings.CaptureBinding)), "Take a picture: saves the clean shot and its layout file." },
+                { s.GetOptionDescLocaleID(nameof(OverlaySettings.CaptureBinding)), "Take a picture: saves the clean shot, and any extras that are turned on." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.HidePanelBinding)), "Hide / show panel" },
                 { s.GetOptionDescLocaleID(nameof(OverlaySettings.HidePanelBinding)), "Hide the panel and pill to see the whole frame. The overlays stay." },
                 { s.GetOptionLabelLocaleID(nameof(OverlaySettings.GuidesBinding)), "Overlays on / off" },

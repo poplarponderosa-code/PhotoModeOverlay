@@ -42,6 +42,7 @@ namespace PhotoModeOverlay
         private int m_LoadId; // bumps after a restore, so the panel reloads its settings and layers
         private string m_KeysText = ""; // the hotkeys as last published
         private float m_NextKeysCheck;
+        private bool m_PublishedAskModShot; // as last published (Options can change it)
 
         private static void Log(string trigger, string detail = null) =>
             Mod.log.Info("UI → " + trigger + (string.IsNullOrEmpty(detail) ? "" : ": " + (detail.Length > 300 ? detail.Substring(0, 300) + "…" : detail)));
@@ -79,7 +80,18 @@ namespace PhotoModeOverlay
             AddBinding(new TriggerBinding<string>(kGroup, "setActive", v => SetHotkeysActive(v == "1")));
             AddBinding(new TriggerBinding<string>(kGroup, "cursor", v => { Log("cursor", v); OnCursor(v); }));
             AddBinding(new TriggerBinding<string>(kGroup, "cardRefresh", w => { Log("cardRefresh", w); OnCardRefresh(w); }));
+            AddBinding(new TriggerBinding<string>(kGroup, "modshotAnswer", v => { Log("modshotAnswer", v); OnModShotAnswer(v == "yes"); }));
             Refresh();
+        }
+
+        private static bool AskModShot() => Mod.Settings?.ShouldAskModShot() ?? false;
+
+        /// <summary>"Do you use ModShot?" in the panel: yes turns layout files on.</summary>
+        private void OnModShotAnswer(bool yes)
+        {
+            try { Mod.Settings?.AnswerModShot(yes); }
+            catch (Exception e) { Mod.log.Error("Couldn't save the ModShot answer: " + e); }
+            Publish();
         }
 
         // ---------- State ----------
@@ -192,6 +204,8 @@ namespace PhotoModeOverlay
                 keys[hk[i].name] = parts.Length == hk.Length ? parts[i] : "";
             s["keys"] = keys;
             s["loadId"] = (double)m_LoadId;
+            m_PublishedAskModShot = AskModShot();
+            s["askModShot"] = m_PublishedAskModShot;
             m_State.Update(MiniJson.Serialize(s, false));
         }
 
@@ -248,6 +262,7 @@ namespace PhotoModeOverlay
             bool maxDetail = Mod.Settings?.MaxDetail ?? false;
             float wait = Math.Max(0, Math.Min(30, Mod.Settings?.MaxDetailWait ?? 3));
             bool cropCopy = Mod.Settings?.AlsoSaveCroppedCopy ?? false;
+            bool layoutFile = Mod.Settings?.SaveLayoutFiles ?? false;
             bool roughPreview = true;
             try { roughPreview = (payload.GetObject("options") ?? new JsonObject()).GetBool("roughPreview", true); }
             catch (Exception e) { Mod.log.Warn("Capture options unreadable: " + e.Message); }
@@ -305,10 +320,14 @@ namespace PhotoModeOverlay
                             saved.Add("cropped copy");
                         }
 
-                        // 4. Layout file (format_version 2), always saved, always last.
+                        // 4. Layout file (format_version 2; Options, off by default), always last.
                         //    Starts from what the panel sent, so fields we don't know are kept.
-                        Storage.WriteTextSafely(Storage.PathIn(dir, baseName + ".json"),
-                            MiniJson.Serialize(BuildLayoutFile(layout, format, displayName, baseName + ".png", width, height)));
+                        if (layoutFile)
+                        {
+                            Storage.WriteTextSafely(Storage.PathIn(dir, baseName + ".json"),
+                                MiniJson.Serialize(BuildLayoutFile(layout, format, displayName, baseName + ".png", width, height)));
+                            saved.Add("layout file");
+                        }
 
                         // The game's own copy (and its .cid file) would be a duplicate of the clean shot.
                         // Only the exact file matched for this capture, in the game's Screenshots folder.
@@ -565,7 +584,7 @@ namespace PhotoModeOverlay
                 // A hotkey rebound in Options: update the pill's tooltips.
                 m_NextKeysCheck = UnityEngine.Time.realtimeSinceStartup + 1f;
                 // Same for a change of resolution (the preview card's size depends on it).
-                if (KeysText() != m_KeysText || Screen.width != m_PublishedScreenW) Publish();
+                if (KeysText() != m_KeysText || Screen.width != m_PublishedScreenW || AskModShot() != m_PublishedAskModShot) Publish();
             }
             if (!m_HotkeysActive || Mod.Settings == null) return;
             string fired = Mod.Settings.PollPressed();
