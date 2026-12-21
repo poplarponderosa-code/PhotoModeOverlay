@@ -168,7 +168,7 @@ Shows the shot as it will look in YouTube's home feed, so you can check the text
 
 ## Reference image
 
-ModShot writes `<data_dir>\Reference\reference.png` (see `docs/SHARED-FORMATS.md` once the Reference image section is added there; until then the agreed proposal in the ModShot repo, `docs/PHASE-5-PROPOSAL.md`). PMO only reads it. *(Phase 5.)*
+ModShot writes `<data_dir>\Reference\reference.png` (see Reference image in `docs/SHARED-FORMATS.md`). PMO only reads it. *(Phase 5.)*
 
 - **Row:** "Reference image" under Overlays, YouTube only, with an opacity slider (10–100%, default 70%, saved in `ui_settings.json` as `overlays.reference_opacity`). The row itself is never saved, so it's off at the start of every session. With no usable file the row is greyed out and its tooltip says how to make one in ModShot.
 - **Drawing:** stretched over the whole 16:9 frame, under the text and images, zones and guides. Hidden by the pill's overlay switch like every overlay.
