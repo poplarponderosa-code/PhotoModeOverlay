@@ -20,6 +20,9 @@ namespace PhotoModeOverlay
         public const string kGroup = "PhotoModeOverlay";
         private const string kImageHost = "pmo-images";
         private const string kCardHost = "pmo-card";
+        private const string kReferenceHost = "pmo-reference";
+        private const string kReferenceFile = "reference.png";
+        private const int kReferenceGoneChecks = 3; // checks in a row without the file before the row is disabled
 
         private ValueBinding<string> m_State;
         private Storage.Locations m_Locations;
@@ -43,6 +46,13 @@ namespace PhotoModeOverlay
         private string m_KeysText = ""; // the hotkeys as last published
         private float m_NextKeysCheck;
         private bool m_PublishedAskModShot; // as last published (Options can change it)
+
+        // ModShot's reference image (Reference\reference.png), checked about once a second while PMO is on.
+        private string m_RefKey;      // date and size of the file last shown
+        private int m_RefRevision;    // 0 until a good file has been seen; bumps on each new file
+        private int m_RefGone;        // checks in a row with no file (a replace in progress shows the last picture)
+        private string m_RefProblem;  // why the current file can't be shown, or null
+        private float m_NextRefCheck;
 
         private static void Log(string trigger, string detail = null) =>
             Mod.log.Info("UI → " + trigger + (string.IsNullOrEmpty(detail) ? "" : ": " + (detail.Length > 300 ? detail.Substring(0, 300) + "…" : detail)));
@@ -81,8 +91,63 @@ namespace PhotoModeOverlay
             AddBinding(new TriggerBinding<string>(kGroup, "cursor", v => { Log("cursor", v); OnCursor(v); }));
             AddBinding(new TriggerBinding<string>(kGroup, "cardRefresh", w => { Log("cardRefresh", w); OnCardRefresh(w); }));
             AddBinding(new TriggerBinding<string>(kGroup, "modshotAnswer", v => { Log("modshotAnswer", v); OnModShotAnswer(v == "yes"); }));
+            // The Reference image row was switched on: read the file again, even if its date is unchanged.
+            AddBinding(new TriggerBinding<string>(kGroup, "referenceOn", v => { Log("referenceOn"); if (CheckReference(true)) Publish(); }));
             Refresh();
         }
+
+        // ---------- Reference image (ModShot writes it, PMO only shows it) ----------
+
+        /// <summary>
+        /// Looks at Reference\reference.png. Returns true if what the panel should show changed.
+        /// A new date or size (or <paramref name="force"/>) loads it again under a new address, so the old
+        /// copy is never reused. While the file is missing for a moment (being replaced), the last picture stays.
+        /// </summary>
+        private bool CheckReference(bool force)
+        {
+            string path = null;
+            FileInfo info = null;
+            try
+            {
+                if (m_Locations != null && m_FolderProblem == null)
+                {
+                    path = Storage.PathIn(m_Locations.ReferenceDir, kReferenceFile);
+                    info = new FileInfo(path);
+                    if (!info.Exists) info = null;
+                }
+            }
+            catch (Exception e) { Mod.log.Warn("Couldn't look for the reference image: " + e.Message); info = null; }
+
+            if (info == null)
+            {
+                if (m_RefGone >= kReferenceGoneChecks) return false;
+                m_RefGone++;
+                return m_RefGone == kReferenceGoneChecks && m_RefRevision > 0; // gone for good: disable the row
+            }
+
+            string key = info.LastWriteTimeUtc.Ticks + "|" + info.Length;
+            bool wasGone = m_RefGone >= kReferenceGoneChecks;
+            m_RefGone = 0;
+            if (!force && key == m_RefKey) return wasGone; // unchanged (back after being gone counts as a change)
+            m_RefKey = key;
+
+            // Usual image checks: really a PNG, 20 MB or less, not a link.
+            string problem = Storage.ImageFileProblem(path);
+            if (problem != null)
+            {
+                if (problem != m_RefProblem) Mod.log.Warn("Reference image not shown: " + problem);
+                m_RefProblem = problem;
+                return true;
+            }
+            m_RefProblem = null;
+            RegisterHost(kReferenceHost, m_Locations.ReferenceDir);
+            m_RefRevision++;
+            return true;
+        }
+
+        private string ReferenceSrc() =>
+            m_RefRevision > 0 && m_RefProblem == null && m_RefGone < kReferenceGoneChecks
+                ? "coui://" + kReferenceHost + "/" + kReferenceFile + "?r=" + m_RefRevision : "";
 
         private static bool AskModShot() => Mod.Settings?.ShouldAskModShot() ?? false;
 
@@ -138,6 +203,7 @@ namespace PhotoModeOverlay
                 m_Presets = Storage.LoadPresets(m_Locations);
                 m_Images = Storage.ListImages(m_Locations);
                 m_Revision++;
+                CheckReference(false); // published just below
             }
             catch (Exception e)
             {
@@ -206,6 +272,7 @@ namespace PhotoModeOverlay
             s["loadId"] = (double)m_LoadId;
             m_PublishedAskModShot = AskModShot();
             s["askModShot"] = m_PublishedAskModShot;
+            s["reference"] = ReferenceSrc(); // "" = no usable file: the row is disabled
             m_State.Update(MiniJson.Serialize(s, false));
         }
 
@@ -585,6 +652,12 @@ namespace PhotoModeOverlay
                 m_NextKeysCheck = UnityEngine.Time.realtimeSinceStartup + 1f;
                 // Same for a change of resolution (the preview card's size depends on it).
                 if (KeysText() != m_KeysText || Screen.width != m_PublishedScreenW || AskModShot() != m_PublishedAskModShot) Publish();
+            }
+            // While PMO is on in photo mode: a new reference image from ModShot shows without leaving the game.
+            if (m_HotkeysActive && !CaptureRunner.Instance.Busy && UnityEngine.Time.realtimeSinceStartup >= m_NextRefCheck)
+            {
+                m_NextRefCheck = UnityEngine.Time.realtimeSinceStartup + 1f;
+                if (CheckReference(false)) Publish();
             }
             if (!m_HotkeysActive || Mod.Settings == null) return;
             string fired = Mod.Settings.PollPressed();

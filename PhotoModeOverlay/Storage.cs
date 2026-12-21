@@ -54,6 +54,8 @@ namespace PhotoModeOverlay
             public JsonObject Raw; // keeps unknown fields
             public string PresetsDir => Path.Combine(DataDir, "Presets");
             public string ImagesDir => Path.Combine(DataDir, "Images");
+            /// <summary>ModShot writes reference.png here (shared formats doc, Reference image). PMO only reads it.</summary>
+            public string ReferenceDir => Path.Combine(DataDir, "Reference");
         }
 
         /// <summary>Returns null when the file is missing or unreadable (first-run setup needed).</summary>

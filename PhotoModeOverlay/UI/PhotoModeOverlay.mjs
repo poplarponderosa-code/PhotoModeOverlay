@@ -98,7 +98,9 @@ const DEFAULT_OVERLAYS = {
   pdx_badge: true,
   loading_screen: false,
   logo_text: true,
+  reference_opacity: 0.7, // the Reference image row's slider (the row itself is off each session)
 };
+const REFERENCE_MIN = 0.1;
 
 /** Overlay rows in panel order, and the formats each one applies to. */
 const OVERLAY_ROWS = [
@@ -109,6 +111,9 @@ const OVERLAY_ROWS = [
   { key: "timestamp_zone", label: "Video timestamp", formats: ["youtube"] },
   { key: "pdx_badge", label: "PDX Mods badge", formats: ["thumb"] },
   { key: "loading_screen", label: "Loading screen", formats: ["preview"] },
+  // ModShot's picture of a split thumbnail's filled slots, for lining up the next one. Not an overlay
+  // switch in ui_settings.json: off at the start of every session (store.s.referenceOn).
+  { key: "reference", label: "Reference image", formats: ["youtube"] },
   { key: "logo_text", label: "Text and images", formats: ["thumb", "preview", "youtube"] },
 ];
 
@@ -294,6 +299,7 @@ const store = {
     previewPose: false,      // true while the rough preview is rendered: only the overlays show
     roughPreview: true,      // panel switch: also save a rough preview (cropped to the format, overlays drawn)
     onboarded: false,        // the first-run pointer has been dismissed
+    referenceOn: false,      // Reference image row (YouTube): never saved, so it's off at the start of every session
     cardOpen: false,         // the YouTube preview card is open (only shows in the YouTube format)
     cardPos: null,           // { x, y }: where the card was dragged (top-left, fractions of the screen), or null
   },
@@ -831,15 +837,15 @@ function DropdownList({ items, value, onPick }) {
   }, it.label)));
 }
 
-function OpacitySlider({ value, onChange, max = 100 }) {
-  const pct = clamp(Math.round(value * 100), 0, max);
+function OpacitySlider({ value, onChange, min = 0, max = 100 }) {
+  const pct = clamp(Math.round(value * 100), min, max);
   const label = h("div", { style: { width: "38rem", textAlign: "right", fontSize: "12rem", opacity: 0.8 } }, pct + "%");
-  const step = (d) => onChange(clamp(pct + d, 0, max) / 100);
+  const step = (d) => onChange(clamp(pct + d, min, max) / 100);
   const plain = h("div", { style: { display: "flex", alignItems: "center" } },
     h("button", { onClick: () => step(-10), style: { width: "22rem", height: "22rem" } }, "−"),
     h("button", { onClick: () => step(10), style: { width: "22rem", height: "22rem", marginLeft: "4rem" } }, "+"));
   const slider = GameSlider
-    ? h(Safe, { fallback: plain }, h(GameSlider, { value: pct, start: 0, end: max, onChange: (v) => onChange(clamp(Math.round(v), 0, max) / 100), style: { width: "110rem" } }))
+    ? h(Safe, { fallback: plain }, h(GameSlider, { value: pct, start: min, end: max, onChange: (v) => onChange(clamp(Math.round(v), min, max) / 100), style: { width: "110rem" } }))
     : plain;
   return h("div", { style: { display: "flex", alignItems: "center" } }, slider, label);
 }
@@ -850,8 +856,8 @@ function TinyTimestamp() {
 }
 
 /** One row in the game's photo mode style: [checkbox] TITLE ......... [control]. */
-function Row({ checked, onToggle, label, group, children }) {
-  return h("div", { className: cx(cls.row.container, cls.row.active, group && cls.row.group), style: { paddingRight: "0" } },
+function Row({ checked, onToggle, label, group, disabled, children }) {
+  return h("div", { className: cx(cls.row.container, cls.row.active, group && cls.row.group), style: { paddingRight: "0", ...(disabled ? { opacity: 0.45 } : null) } },
     h("div", { className: cls.row.children, style: { flexWrap: "nowrap" } },
       onToggle ? h("div", { className: cls.row.beforeTitleGroup }, h(Checkbox, { checked, onToggle })) : null,
       h("div", { className: cx(cls.row.title, group && cls.row.groupTitle), style: { whiteSpace: "nowrap" } }, label),
@@ -1084,6 +1090,24 @@ function OverlayRows({ server }) {
       }
       else if (r.key === "crop_tint") control = h(OpacitySlider, { value: o.crop_tint_opacity, max: CROP_TINT_MAX * 100, onChange: (v) => setOverlay("crop_tint_opacity", v) });
       else if (r.key === "timestamp_zone") control = h(TinyTimestamp, null);
+      else if (r.key === "reference") {
+        // Disabled until ModShot has written Reference\reference.png (and it passes the image checks).
+        const has = !!server.reference;
+        return h(Tip, {
+          key: r.key,
+          tip: has
+            ? "ModShot's picture of the split thumbnail so far: line the shot up through the open slot. Never in a saved picture."
+            : "No reference image yet. In ModShot, press Line up in game… on an empty slot of a split thumbnail.",
+        }, h("div", null, h(Row, {
+          label: r.label, disabled: !has, checked: has && s.referenceOn,
+          onToggle: () => {
+            if (!has) return;
+            const on = !s.referenceOn;
+            store.set({ referenceOn: on });
+            if (on) api.trigger(G, "referenceOn", "1"); // read the file again
+          },
+        }, has ? h(OpacitySlider, { value: o.reference_opacity, min: REFERENCE_MIN * 100, onChange: (v) => setOverlay("reference_opacity", v) }) : null)));
+      }
       return h(Row, { key: r.key, label: r.label, checked: !!o[r.key], onToggle: flip(r.key) }, control);
     }));
 }
@@ -2222,6 +2246,23 @@ function UndoMessage() {
   h(SmallButton, { onClick: undoRemove, style: { margin: 0 } }, "Undo"));
 }
 
+/**
+ * ModShot's reference image, stretched over the whole 16:9 frame. A new file (new src) loads in a hidden
+ * copy first and replaces the shown one only once it has loaded, so the old picture never flashes away.
+ */
+function ReferenceImage({ src, w, hh, opacity }) {
+  const [shown, setShown] = React.useState(src);
+  const full = { position: "absolute", left: 0, top: 0, width: Math.round(w) + "px", height: Math.round(hh) + "px" };
+  return h("div", { style: full },
+    shown ? h("img", { key: shown, src: shown, style: { ...full, opacity } }) : null,
+    src && src !== shown ? h("img", {
+      key: src, src,
+      onLoad: () => setShown(src),
+      onError: () => log("Couldn't load the reference image: " + src),
+      style: { ...full, opacity: 0 },
+    }) : null);
+}
+
 /** preview: drawn for the rough preview, so nothing to click or edit (no handles, toolbar or messages). */
 function Overlays({ server, preview }) {
   const s = useStore();
@@ -2233,6 +2274,12 @@ function Overlays({ server, preview }) {
   // The crop in px, relative to the frame.
   const crop = { x: frame.w * c.x, y: frame.h * c.y, w: frame.w * c.w, h: frame.h * c.h };
   const out = [];
+
+  // Reference image (YouTube): fills the frame, under everything else. Never in a saved picture: the rough
+  // preview and the preview card are drawn with `preview`, and nothing of ours shows for the clean shot.
+  if (s.overlaysOn && s.referenceOn && s.format === "youtube" && server.reference && !preview) {
+    out.push(h(ReferenceImage, { key: "reference", src: server.reference, w: frame.w, hh: frame.h, opacity: clamp(o.reference_opacity, REFERENCE_MIN, 1) }));
+  }
 
   // Text and images: under the tint, zones and guides (which let clicks through), so they can still be
   // picked and the tint shows what falls outside the crop. Only editable while the pill or panel shows.
@@ -2463,6 +2510,7 @@ function Root() {
         if (!GUIDE_TYPES.some((g) => g.value === o.guides)) o.guides = "thirds";
         o.crop_tint_opacity = clamp(o.crop_tint_opacity, 0, CROP_TINT_MAX);
         o.margin_pct = clamp(o.margin_pct, 0, 25);
+        o.reference_opacity = clamp(o.reference_opacity, REFERENCE_MIN, 1);
         patch.overlays = o;
       }
       if (typeof overlaysOn === "boolean") patch.overlaysOn = overlaysOn;

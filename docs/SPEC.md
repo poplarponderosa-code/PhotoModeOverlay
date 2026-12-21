@@ -40,6 +40,7 @@ None of these are ever saved in the clean shot. Each has its own switch in the p
 | Video timestamp | YouTube | Bottom-right, 12% × 12% of the image, where YouTube puts the video's length. Drawn as a see-through red rounded rectangle (YouTube red #FF0000 at about 60% opacity, so it reads as a zone; corners about 22% of its height) filling the zone, under the game's photo mode panel, with "00:00" in bold white, centred. Panel row label "Video timestamp", with a tiny copy of the badge at the right. On by default. Stored as `timestamp_zone` in the layout file. |
 | PDX Mods badge | Thumb | Bottom-right, 20% × 20% of the crop. In the game's Select Map grid, maps installed from PDX Mods get a round PDX Mods badge in that corner of the thumbnail. On by default. |
 | Loading screen | Preview | For maps. Off by default. Shows what covers the preview on the game's loading screen (see below). |
+| Reference image | YouTube | For lining up the next shot of a split thumbnail made in ModShot (see Reference image). Off at the start of every session; opacity slider 10–100% (default 70%), remembered. |
 
 **Where a map's main preview image shows in the game** (from screenshots at 1920 × 1080):
 
@@ -164,6 +165,17 @@ Shows the shot as it will look in YouTube's home feed, so you can check the text
 - **Refresh button only:** the card shows the last grab until Refresh is pressed. A refresh hides the game's UI, the panel and the pill for a moment (like the rough preview) and grabs a small copy of the screen, so it flickers once. It never refreshes by itself.
 - Before the first refresh in a session, the card says to press Refresh. Refresh is unavailable during a capture, and capture during a refresh.
 - The grab is kept in `ModsData\Photo Mode Overlay\Card\` (PMO's own, overwritten each time, never shared with ModShot).
+
+## Reference image
+
+ModShot writes `<data_dir>\Reference\reference.png` (see `docs/SHARED-FORMATS.md` once the Reference image section is added there; until then the agreed proposal in the ModShot repo, `docs/PHASE-5-PROPOSAL.md`). PMO only reads it. *(Phase 5.)*
+
+- **Row:** "Reference image" under Overlays, YouTube only, with an opacity slider (10–100%, default 70%, saved in `ui_settings.json` as `overlays.reference_opacity`). The row itself is never saved, so it's off at the start of every session. With no usable file the row is greyed out and its tooltip says how to make one in ModShot.
+- **Drawing:** stretched over the whole 16:9 frame, under the text and images, zones and guides. Hidden by the pill's overlay switch like every overlay.
+- **Checks:** usual image checks (really a PNG, 20 MB or less, not a link). The folder is registered for the UI as `coui://pmo-reference/`.
+- **New files:** while PMO is on in photo mode, it looks at the file's date and size about once a second (also when the panel refreshes, and it reads it again when the row is switched on). A change loads it under a new address (`?r=<n>`). The new picture loads in a hidden copy and replaces the old one only once it has loaded. If the file is missing for a moment (being replaced), the last picture stays; after 3 checks in a row without it, the row is disabled.
+- **Never in a saved picture:** not drawn for the clean shot (nothing of PMO's is), so not in the cropped copy either; left out of the rough preview and the YouTube preview card grab.
+- Not an image layer: not under + Image, not in layout files, presets or backups.
 
 ## Folders and settings
 
